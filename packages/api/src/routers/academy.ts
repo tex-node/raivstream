@@ -374,8 +374,8 @@ export const academyRouter = router({
   getClass: protectedProcedure
     .input(z.object({ classId: z.string() }))
     .query(async ({ ctx, input }) => {
-      await requireClassAccess(ctx, input.classId);
-      return (ctx.prisma as any).academyClass.findUnique({
+      const access = await requireClassAccess(ctx, input.classId);
+      const klass = await (ctx.prisma as any).academyClass.findUnique({
         where: { id: input.classId },
         include: {
           course: { include: { modules: { orderBy: { orderIndex: 'asc' }, include: { lessons: { orderBy: { orderIndex: 'asc' }, include: { progress: { where: { userId: ctx.user.id, classId: input.classId } } } } } } } },
@@ -383,6 +383,9 @@ export const academyRouter = router({
           assignments: { orderBy: { createdAt: 'asc' }, include: { submissions: { where: isAdmin(ctx) ? {} : { OR: [{ studentId: ctx.user.id }, { assignment: { class: { instructorId: ctx.user.id } } }] }, include: { student: { select: { id: true, displayName: true, username: true } } } } } },
         },
       });
+      // `viewerRole` (2026-12-12): the class page gates assignment authoring on it. Adding it here rather than inferring
+      // "am I the instructor" in the client keeps the rule in one place — the same `requireClassAccess` the mutations use.
+      return { ...klass, viewerRole: access.role };
     }),
 
   getLesson: protectedProcedure

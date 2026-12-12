@@ -20,6 +20,7 @@ export default function AcademyClassPage() {
   const modules = data.course.modules ?? [];
   const assignments = data.assignments ?? [];
   const students = (data.memberships ?? []).filter((membership: any) => membership.role === 'STUDENT');
+  const canAuthor = data.viewerRole === 'INSTRUCTOR' || data.viewerRole === 'TEACHING_ASSISTANT';
 
   return (
     <AcademyShell title={data.title} subtitle={`${data.course.title} · Invite code ${data.inviteCode}`}>
@@ -63,7 +64,12 @@ export default function AcademyClassPage() {
                 <p className="text-sm font-black uppercase text-[var(--noc-magenta)]">Assignments</p>
                 <h2 className="text-2xl font-black">Project Milestones</h2>
               </div>
-              <button onClick={() => createAssignments.mutate({ classId })} disabled={createAssignments.isPending} className="rounded-xl bg-[#ffcf4a] px-4 py-3 text-sm font-black text-[#172033] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60">Add Template Assignments</button>
+              {canAuthor && (
+                <div className="flex flex-wrap gap-2">
+                  <Link href={`/academy/classes/${classId}/new-assignment`} className="rounded-xl bg-[var(--noc-blue)] px-4 py-3 text-sm font-black text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60">New Assignment</Link>
+                  <button onClick={() => createAssignments.mutate({ classId })} disabled={createAssignments.isPending} className="rounded-xl bg-[#ffcf4a] px-4 py-3 text-sm font-black text-[#172033] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60">Add Template Assignments</button>
+                </div>
+              )}
             </div>
             <div className="mt-4 grid gap-3">
               {assignments.map((assignment: any) => (
