@@ -2,47 +2,81 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { trpc } from '@/lib/trpc';
 import { AcademyShell, Card, EmptyState, dateLabel, statusLabel } from '../../AcademyShell';
+import { entryFor as entryForCriterion, rubricTotals, toRubricScores } from '@/lib/academyGrading';
 
+/**
+ * The submission review surface (2026-12-12).
+ *
+ * WHAT WAS WRONG. The rubric was rendered read-only and the "Grade" button sent `maximumPoints` as the score for every
+ * criterion — a perfect rubric, every time, for every student. The API supported per-criterion scores and notes from the
+ * start (`reviewSubmission` upserts `AcademyRubricScore` rows); the UI simply never asked the instructor for them, so
+ * "grading" recorded full marks regardless of the work.
+ *
+ * Now each criterion has a points input (bounded by its own maximum) and a note, the total is computed from what the
+ * instructor entered, and grading is refused while any criterion is unscored — an ungraded criterion is a decision not
+ * made, and silently scoring it as full marks is the bug this replaced. A teacher can still override the overall score,
+ * because some assignments weight work outside the rubric.
+ */
 export default function AcademySubmissionPage() {
   const params = useParams<{ submissionId: string }>();
   const submissionId = params.submissionId;
   const utils = trpc.useUtils();
   const submission = trpc.academy.getSubmission.useQuery({ submissionId }, { enabled: Boolean(submissionId) });
   const addComment = trpc.academy.addComment.useMutation({ onSuccess: () => { setComment(''); utils.academy.getSubmission.invalidate({ submissionId }); } });
-  const review = trpc.academy.reviewSubmission.useMutation({ onSuccess: () => utils.academy.getSubmission.invalidate({ submissionId }) });
+  const review = trpc.academy.reviewSubmission.useMutation({ onSuccess: () => { setGradeError(null); utils.academy.getSubmission.invalidate({ submissionId }); } });
   const [comment, setComment] = useState('');
   const [summary, setSummary] = useState('');
   const [score, setScore] = useState('');
+  const [gradeError, setGradeError] = useState<string | null>(null);
+  /** criterionId -> the instructor's entry, keyed by id so it survives re-renders and matches the saved rows. */
+  const [entries, setEntries] = useState<Record<string, { score: string; notes: string }>>({});
+
+  const data: any = submission.data;
+  const rubric: any[] = useMemo(() => (Array.isArray(data?.assignment?.rubric) ? data.assignment.rubric : []), [data]);
+  const savedRubricScores: any[] = data?.rubricScores ?? [];
+
+  const entryFor = (criterion: any) => entryForCriterion(criterion, entries, savedRubricScores);
+  const totals = rubricTotals(rubric, entries, savedRubricScores);
+  const rubricTotal = totals.total;
+  const rubricMaximum = totals.maximum;
+  const unscored = totals.unscored;
 
   if (submission.isLoading) return <AcademyShell title="Submission"><EmptyState>Loading submission...</EmptyState></AcademyShell>;
   if (submission.error) return <AcademyShell title="Submission unavailable"><EmptyState>{submission.error.message}</EmptyState></AcademyShell>;
-  if (!submission.data) return null;
+  if (!data) return null;
 
-  const data: any = submission.data;
   const assignment = data.assignment;
   const project = data.project;
   const snapshot = data.snapshot ?? {};
   const reviewer = Boolean(data.reviewer);
-  const rubric = Array.isArray(assignment.rubric) ? assignment.rubric : [];
-  const rubricScores = rubric.map((criterion: any, index: number) => ({
-    criterionId: criterion.id,
-    title: criterion.title,
-    maximumPoints: Number(criterion.maximumPoints ?? 0),
-    score: Number(criterion.maximumPoints ?? 0),
-    notes: '',
-    orderIndex: criterion.orderIndex ?? index + 1,
-  }));
+
+  const setEntry = (criterion: any, patch: Partial<{ score: string; notes: string }>) => {
+    setEntries((current) => ({ ...current, [criterion.id]: { ...entryForCriterion(criterion, current, savedRubricScores), ...patch } }));
+  };
 
   const submitReview = (status: 'REVISION_REQUESTED' | 'APPROVED' | 'GRADED') => {
+    setGradeError(null);
+
+    if (status !== 'GRADED') {
+      review.mutate({ submissionId, status, instructorSummary: summary || undefined, score: score ? Number(score) : undefined });
+      return;
+    }
+
+    // A rubric with an unscored criterion is not a grade. Say which ones, rather than sending a silent full mark.
+    if (rubric.length > 0 && unscored.length > 0) {
+      setGradeError(`Score every rubric criterion first — ${unscored.map((criterion) => `“${criterion.title}”`).join(', ')}.`);
+      return;
+    }
+
     review.mutate({
       submissionId,
       status,
       instructorSummary: summary || undefined,
-      score: score ? Number(score) : undefined,
-      rubricScores: status === 'GRADED' ? rubricScores : undefined,
+      score: score ? Number(score) : rubric.length > 0 ? rubricTotal : undefined,
+      rubricScores: toRubricScores(rubric, entries, savedRubricScores),
     });
   };
 
@@ -99,12 +133,26 @@ export default function AcademySubmissionPage() {
             {reviewer ? (
               <div className="mt-4 grid gap-3">
                 <textarea value={summary} onChange={(event) => setSummary(event.target.value)} placeholder="Overall feedback summary." className="min-h-28 rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-semibold text-[var(--noc-t1)] placeholder:text-[var(--noc-t6)] outline-none focus:border-[var(--noc-blue)]" />
-                <input value={score} onChange={(event) => setScore(event.target.value)} placeholder="Score, e.g. 88" className="rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-bold text-[var(--noc-t1)] placeholder:text-[var(--noc-t6)] outline-none focus:border-[var(--noc-blue)]" />
+                <input
+                  value={score}
+                  onChange={(event) => setScore(event.target.value)}
+                  inputMode="decimal"
+                  placeholder={rubric.length > 0 ? `Score (blank uses the rubric total: ${rubricTotal})` : 'Score, e.g. 88'}
+                  className="rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-bold text-[var(--noc-t1)] placeholder:text-[var(--noc-t6)] outline-none focus:border-[var(--noc-blue)]"
+                />
+                {gradeError && <p role="alert" className="rounded-xl bg-red-500/10 p-3 text-sm font-bold text-red-400">{gradeError}</p>}
                 <div className="grid gap-2">
                   <button onClick={() => submitReview('REVISION_REQUESTED')} className="rounded-xl bg-[#ffcf4a] px-4 py-3 font-black text-[#172033] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60">Request Revision</button>
                   <button onClick={() => submitReview('APPROVED')} className="rounded-xl bg-[var(--noc-blue)] px-4 py-3 font-black text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60">Approve</button>
-                  <button onClick={() => submitReview('GRADED')} className="rounded-xl bg-[var(--noc-blue)] px-4 py-3 font-black text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60">Grade</button>
+                  <button
+                    onClick={() => submitReview('GRADED')}
+                    disabled={review.isPending || (rubric.length > 0 && unscored.length > 0)}
+                    className="rounded-xl bg-[var(--noc-blue)] px-4 py-3 font-black text-white disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60"
+                  >
+                    {rubric.length > 0 ? `Grade — ${rubricTotal}/${rubricMaximum}` : 'Grade'}
+                  </button>
                 </div>
+                {review.error && <p className="text-sm font-bold text-red-400">{review.error.message}</p>}
               </div>
             ) : (
               <div className="mt-4 rounded-xl bg-amber-500/10 p-4 font-semibold text-[var(--noc-t2)]">{data.instructorSummary || 'Feedback will appear here after review.'}</div>
@@ -112,17 +160,47 @@ export default function AcademySubmissionPage() {
           </Card>
 
           <Card>
-            <p className="text-sm font-black uppercase text-[var(--noc-purple)]">Rubric</p>
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="text-sm font-black uppercase text-[var(--noc-purple)]">Rubric</p>
+              {rubric.length > 0 && <p className="text-sm font-black text-[var(--noc-t3)]">{rubricTotal} / {rubricMaximum} pts</p>}
+            </div>
             <div className="mt-3 grid gap-2">
               {rubric.map((criterion: any) => {
                 const saved = data.rubricScores?.find((item: any) => item.criterionId === criterion.id);
+                const value = entryFor(criterion);
+                const maximum = Number(criterion.maximumPoints ?? 0);
+                const numeric = Number(value.score);
+                const overMaximum = value.score !== '' && Number.isFinite(numeric) && numeric > maximum;
                 return (
                   <div key={criterion.id} className="rounded-xl bg-[var(--noc-card)] p-3">
                     <div className="flex justify-between gap-2">
                       <p className="font-black">{criterion.title}</p>
-                      <span className="text-sm font-black">{saved ? `${saved.score}/` : ''}{criterion.maximumPoints} pts</span>
+                      {!reviewer && <span className="text-sm font-black">{saved ? `${saved.score}/` : ''}{maximum} pts</span>}
                     </div>
-                    <p className="mt-1 text-sm font-semibold text-[var(--noc-t4)]">{criterion.description}</p>
+                    {criterion.description && <p className="mt-1 text-sm font-semibold text-[var(--noc-t4)]">{criterion.description}</p>}
+                    {reviewer ? (
+                      <div className="mt-3 grid gap-2">
+                        <label className="flex items-center gap-2 text-sm font-bold text-[var(--noc-t3)]">
+                          <input
+                            value={value.score}
+                            onChange={(event) => setEntry(criterion, { score: event.target.value })}
+                            inputMode="decimal"
+                            aria-label={`${criterion.title} score out of ${maximum}`}
+                            className="w-20 rounded-lg border border-[var(--noc-hairline)] bg-[var(--noc-page)] px-2 py-1 font-bold text-[var(--noc-t1)] outline-none focus:border-[var(--noc-blue)]"
+                          />
+                          / {maximum} pts
+                          {overMaximum && <span className="font-black text-amber-400">over maximum</span>}
+                        </label>
+                        <input
+                          value={value.notes}
+                          onChange={(event) => setEntry(criterion, { notes: event.target.value })}
+                          placeholder="Note for this criterion (optional)"
+                          className="rounded-lg border border-[var(--noc-hairline)] bg-[var(--noc-page)] px-2 py-1 text-sm font-semibold text-[var(--noc-t2)] placeholder:text-[var(--noc-t6)] outline-none focus:border-[var(--noc-blue)]"
+                        />
+                      </div>
+                    ) : (
+                      saved?.notes && <p className="mt-2 text-sm font-semibold text-[var(--noc-t4)]">{saved.notes}</p>
+                    )}
                   </div>
                 );
               })}

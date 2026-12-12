@@ -23,24 +23,30 @@ import {
   parseJsonObject,
 } from './storyTextService';
 import { isStoryPaceEnabled } from './storyIntelligence/types';
+import { ANTHROPIC_VERSION, anthropicKey, completeText, textGenerationConfigured, type TextProviderId } from './llm/textProvider';
 
 export const NARRATIVE_ENGINE_FLAG = 'STORY_NARRATIVE_ENGINE_ENABLED';
 // Sonnet-class default — the PRD's "Claude 3.5 Sonnet" maps to the current
 // Sonnet line on this account (`claude-sonnet-4-5`; the legacy 3.5 model
 // aliases return 404 here). Overridable via CLAUDE_STORY_MODEL.
 export const CLAUDE_DEFAULT_MODEL = 'claude-sonnet-4-5';
-export const CLAUDE_ANTHROPIC_VERSION = '2023-06-01';
-const CLAUDE_MESSAGES_URL = 'https://api.anthropic.com/v1/messages';
+export const CLAUDE_ANTHROPIC_VERSION = ANTHROPIC_VERSION;
 
-/** True only when the operator has enabled the engine AND a key is configured. */
+/**
+ * True only when the operator has enabled the engine AND a text provider is configured (2026-12-12).
+ *
+ * This used to require a Claude key specifically. When that key expired, story generation silently fell back to the
+ * deterministic provider even though a working OpenAI key was present; the gate now asks "can we reach a model", and
+ * `textProvider.ts` decides which one.
+ */
 export function isNarrativeEngineEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env[NARRATIVE_ENGINE_FLAG] !== 'true') return false;
-  return Boolean(claudeApiKey(env));
+  return textGenerationConfigured(env);
 }
 
-/** Claude API key — `CLAUDE_API` with `ANTHROPIC_API_KEY` alias. */
+/** Claude API key — `CLAUDE_API` with `ANTHROPIC_API_KEY` alias. Kept for callers that only need the raw value. */
 export function claudeApiKey(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  return env.CLAUDE_API ?? env.ANTHROPIC_API_KEY;
+  return anthropicKey(env);
 }
 
 /** Claude model for story composition (overridable). */
@@ -142,6 +148,9 @@ export class ClaudeNarrativeEngineProvider implements StoryTextProvider {
   private readonly fallback: StoryTextProvider;
   private readonly fetchImpl: typeof fetch;
   private readonly env: NodeJS.ProcessEnv;
+  /** Which provider actually answered the last call, for the story's provenance metadata. */
+  private lastProvider: TextProviderId = 'anthropic';
+  private lastModel = '';
 
   constructor(fallback: StoryTextProvider, deps: ClaudeNarrativeDeps = {}) {
     this.fallback = fallback;
@@ -154,9 +163,6 @@ export class ClaudeNarrativeEngineProvider implements StoryTextProvider {
   }
 
   private async complete(system: string, user: string, strict = false): Promise<string> {
-    const apiKey = claudeApiKey(this.env);
-    if (!apiKey) throw new Error('Claude narrative engine is not configured');
-
     const messages = [{ role: 'user' as const, content: user }];
     if (strict) {
       messages.push({
@@ -166,38 +172,23 @@ export class ClaudeNarrativeEngineProvider implements StoryTextProvider {
       });
     }
 
-    const response = await this.fetchImpl(`${CLAUDE_MESSAGES_URL}`, {
-      method: 'POST',
-      headers: {
-        'x-api-key': apiKey,
-        'anthropic-version': CLAUDE_ANTHROPIC_VERSION,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: claudeStoryModel(this.env),
-        // A 3–5 scene story with deep narrative prose can exceed 6000 output
-        // tokens; the previous cap truncated long stories mid-JSON (the
-        // truncated-body bug). 16000 leaves comfortable headroom while billing
-        // only charges the tokens actually generated.
-        max_tokens: 16000,
-        temperature: 0.8,
+    // Provider order lives in `textProvider.ts`; Anthropic first when its key works, otherwise OpenAI. A failing provider
+    // falls through rather than failing the feature.
+    const result = await completeText(
+      { env: this.env, fetchImpl: this.fetchImpl },
+      {
         system,
         messages,
-      }),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Claude narrative engine failed with ${response.status}`);
-    }
-
-    const payload = (await response.json()) as { content?: Array<{ type: string; text?: string }> };
-    const text = payload.content
-      ?.filter((block) => block.type === 'text')
-      .map((block) => block.text ?? '')
-      .filter(Boolean)
-      .join('\n');
-    if (!text) throw new Error('Claude narrative engine returned no text');
-    return text;
+        // A 3–5 scene story with deep narrative prose can exceed 6000 output tokens; 16000 leaves headroom while billing
+        // only charges the tokens actually generated.
+        maxTokens: 16000,
+        temperature: 0.8,
+        anthropicModel: claudeStoryModel(this.env),
+      },
+    );
+    this.lastProvider = result.provider;
+    this.lastModel = result.model;
+    return result.text;
   }
 
   /** Strip markdown fences then parse the story manifest. */
@@ -216,7 +207,9 @@ export class ClaudeNarrativeEngineProvider implements StoryTextProvider {
       .replace(/\n?```\s*$/i, '')
       .trim();
     const parsed = generatedStorySchema.parse(normaliseGeneratedStoryPayload(parseJsonObject(fenced), sourceIdea));
-    return { ...parsed, providerMetadata: { provider: 'claude-narrative', model: claudeStoryModel(this.env) } };
+    // Provenance names the provider that actually answered, not the one we hoped for.
+    const provider = this.lastProvider === 'openai' ? 'openai-narrative' : 'claude-narrative';
+    return { ...parsed, providerMetadata: { provider, model: this.lastModel || claudeStoryModel(this.env) } };
   }
 
   /** Guided questions stay on the existing provider — Stage 1 is story composition. */

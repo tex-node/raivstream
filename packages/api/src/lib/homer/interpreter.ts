@@ -13,7 +13,8 @@
  * ProposedStoryState derived from the raw text without AI (pattern-free).
  */
 
-import { claudeApiKey, CLAUDE_ANTHROPIC_VERSION, CLAUDE_DEFAULT_MODEL } from '../narrativeEngine';
+import { CLAUDE_DEFAULT_MODEL } from '../narrativeEngine';
+import { completeText, textGenerationConfigured } from '../llm/textProvider';
 import type {
   HomerCanonFact,
   HomerInterpretationRequest,
@@ -28,7 +29,6 @@ import type {
 } from './types';
 
 export const HOMER_INTERPRETER_FLAG = 'HOMER_INTERPRETER_ENABLED';
-const CLAUDE_MESSAGES_URL = 'https://api.anthropic.com/v1/messages';
 
 export interface HomerInterpreterDeps {
   fetchImpl?: typeof fetch;
@@ -36,7 +36,9 @@ export interface HomerInterpreterDeps {
 }
 
 export function isHomerInterpreterEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env[HOMER_INTERPRETER_FLAG] === 'true' && Boolean(claudeApiKey(env));
+  // Any configured text provider counts (2026-12-12): the old Claude-only test turned this off entirely when the key
+  // expired, even though OpenAI was configured.
+  return env[HOMER_INTERPRETER_FLAG] === 'true' && textGenerationConfigured(env);
 }
 
 function interpreterModel(env: NodeJS.ProcessEnv): string {
@@ -216,9 +218,6 @@ export class HomerInterpreter {
       return fallbackProposed(request.storyText);
     }
 
-    const apiKey = claudeApiKey(this.env);
-    if (!apiKey) return fallbackProposed(request.storyText);
-
     try {
       const system = buildInterpreterSystem(
         request.audienceMode,
@@ -226,7 +225,7 @@ export class HomerInterpreter {
       );
 
       const userPrompt = this.buildUserPrompt(request);
-      const raw = await this.complete(apiKey, system, userPrompt);
+      const raw = await this.complete(system, userPrompt);
       return parseProposed(raw);
     } catch {
       // Fail-closed: don't corrupt canon, just return low-confidence fallback
@@ -257,35 +256,19 @@ export class HomerInterpreter {
     return parts.join('\n');
   }
 
-  private async complete(apiKey: string, system: string, user: string): Promise<string> {
-    const response = await this.fetchImpl(CLAUDE_MESSAGES_URL, {
-      method: 'POST',
-      headers: {
-        'x-api-key': apiKey,
-        'anthropic-version': CLAUDE_ANTHROPIC_VERSION,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: interpreterModel(this.env),
-        max_tokens: 4096,
-        temperature: 0.1,
+  private async complete(system: string, user: string): Promise<string> {
+    // Provider-agnostic (2026-12-12): Anthropic when its key works, otherwise OpenAI. See lib/llm/textProvider.ts.
+    const result = await completeText(
+      { env: this.env, fetchImpl: this.fetchImpl },
+      {
         system,
         messages: [{ role: 'user', content: user }],
-      }),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Homer interpreter failed: ${response.status}`);
-    }
-
-    const payload = (await response.json()) as { content?: Array<{ type: string; text?: string }> };
-    const text = payload.content
-      ?.filter((b) => b.type === 'text')
-      .map((b) => b.text ?? '')
-      .filter(Boolean)
-      .join('\n');
-    if (!text) throw new Error('Homer interpreter returned no content');
-    return text;
+        maxTokens: 4096,
+        temperature: 0.1,
+        anthropicModel: interpreterModel(this.env),
+      },
+    );
+    return result.text;
   }
 }
 
