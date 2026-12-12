@@ -2,8 +2,9 @@
  * MovieDirector — turns a plain-language scene brief into finished,
  * production-ready cinematic video prompts using the moviedirector skill.
  *
- * Server-only. Uses Claude (CLAUDE_API, alias ANTHROPIC_API_KEY) via the
- * Messages API, the same way narrativeEngine.ts does. No new dependencies.
+ * Server-only. The model call goes through `lib/llm/textProvider`, so it uses whichever text provider is configured
+ * (Anthropic first, then OpenAI) rather than requiring a Claude key specifically — the same surface narrativeEngine and
+ * Homer's interpreter use, so an expired key no longer disables all three at once (2026-12-12).
  *
  * The hard rules the model cannot verify itself are enforced here:
  *   - exact scene count (split on "=== SCENE n ===" markers)
@@ -12,11 +13,10 @@
  * One repair pass is attempted when the count or ceiling is wrong.
  */
 import { MOVIE_DIRECTOR_SYSTEM_PROMPT } from './systemPrompt';
+import { completeText, textGenerationConfigured } from '../llm/textProvider';
 
 export { MOVIE_DIRECTOR_SYSTEM_PROMPT };
 
-const CLAUDE_MESSAGES_URL = 'https://api.anthropic.com/v1/messages';
-const CLAUDE_ANTHROPIC_VERSION = '2023-06-01';
 const DEFAULT_DIRECTOR_MODEL = 'claude-sonnet-4-5';
 const REQUEST_TIMEOUT_MS = 120_000;
 
@@ -200,7 +200,19 @@ function buildConversation(input: DirectorInput): ClaudeMessage[] {
 
 // ─── Claude client ───────────────────────────────────────────────────────────
 
-export type DirectorEnv = Partial<Record<'CLAUDE_API' | 'ANTHROPIC_API_KEY' | 'CLAUDE_DIRECTOR_MODEL' | 'CLAUDE_STORY_MODEL', string>>;
+export type DirectorEnv = Partial<
+  Record<
+    | 'CLAUDE_API'
+    | 'ANTHROPIC_API_KEY'
+    | 'CLAUDE_DIRECTOR_MODEL'
+    | 'CLAUDE_STORY_MODEL'
+    | 'OPENAI_API_KEY'
+    | 'OPENAI_TEXT_MODEL'
+    | 'OPENAI_BASE_URL'
+    | 'LLM_PROVIDER_ORDER',
+    string
+  >
+>;
 
 export class MovieDirector {
   constructor(
@@ -208,66 +220,46 @@ export class MovieDirector {
     private readonly fetchImpl: typeof fetch = (...args) => fetch(...args),
   ) {}
 
-  private get apiKey() {
-    return this.env.CLAUDE_API ?? this.env.ANTHROPIC_API_KEY;
-  }
-
   get model() {
     return this.env.CLAUDE_DIRECTOR_MODEL ?? this.env.CLAUDE_STORY_MODEL ?? DEFAULT_DIRECTOR_MODEL;
   }
 
+  /** True when any text provider is configured (Anthropic or OpenAI). */
   get isConfigured() {
-    return Boolean(this.apiKey);
+    return textGenerationConfigured(this.env as NodeJS.ProcessEnv);
   }
 
-  private async callClaude(messages: ClaudeMessage[], maxTokens: number): Promise<string> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    try {
-      const response = await this.fetchImpl(CLAUDE_MESSAGES_URL, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'x-api-key': this.apiKey ?? '',
-          'anthropic-version': CLAUDE_ANTHROPIC_VERSION,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: this.model,
-          max_tokens: maxTokens,
-          temperature: 0.8,
-          system: MOVIE_DIRECTOR_SYSTEM_PROMPT,
-          messages,
-        }),
-      });
-      if (!response.ok) {
-        const detail = await response.text().catch(() => '');
-        throw new Error(`Director model request failed (${response.status})${detail ? `: ${detail.slice(0, 200)}` : ''}`);
-      }
-      const payload = (await response.json()) as { content?: Array<{ type: string; text?: string }> };
-      const text = (payload.content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('');
-      if (!text.trim()) throw new Error('Director model returned no text');
-      return text;
-    } finally {
-      clearTimeout(timer);
-    }
+  private async callModel(messages: ClaudeMessage[], maxTokens: number): Promise<string> {
+    const result = await completeText(
+      { env: this.env as NodeJS.ProcessEnv, fetchImpl: this.fetchImpl },
+      {
+        system: MOVIE_DIRECTOR_SYSTEM_PROMPT,
+        messages,
+        maxTokens,
+        temperature: 0.8,
+        anthropicModel: this.model,
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      },
+    );
+    if (!result.text.trim()) throw new Error('Director model returned no text');
+    return result.text;
   }
 
   async compose(input: DirectorInput): Promise<DirectorOutput> {
-    if (!this.isConfigured) throw new Error('Director is not configured (set CLAUDE_API or ANTHROPIC_API_KEY)');
+    if (!this.isConfigured) throw new Error('Director is not configured (set CLAUDE_API / ANTHROPIC_API_KEY or OPENAI_API_KEY)');
     const ceiling = input.charCeiling;
     // ~4 chars per token, plus headroom for markers and the repair pass.
     const maxTokens = Math.min(16_000, Math.ceil((ceiling / 3) * input.sceneCount) + 800);
 
     const conversation = buildConversation(input);
-    const raw = await this.callClaude(conversation, maxTokens);
+    const raw = await this.callModel(conversation, maxTokens);
     let scenes = toScenePrompts(splitScenePrompts(raw), ceiling);
     const problems = findProblems(scenes, input.sceneCount, ceiling);
     let repaired = false;
 
     if (problems.length > 0) {
       try {
-        const repairRaw = await this.callClaude(
+        const repairRaw = await this.callModel(
           [
             ...conversation,
             { role: 'assistant', content: raw },

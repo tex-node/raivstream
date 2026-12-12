@@ -244,6 +244,20 @@ click-through. This track adds the drill-down.
 
 ---
 
+## Track F — Text providers, Academy grading, long-form (2026-12)
+
+| Item | Status | Notes |
+|---|---|---|
+| F1 — provider-agnostic text generation | **IMPLEMENTED** (this PR) | One surface, `packages/api/src/lib/llm/textProvider.ts`: `LLM_PROVIDER_ORDER` (default `anthropic,openai`) filtered to configured keys, Anthropic `messages` or OpenAI `chat/completions`, failing provider falls through, every failure named in the final error. Story narrative engine, Director and Homer's interpreter all use it; their gates now ask "is any provider configured". 9 provider tests + existing 64 in the three affected suites. **Why:** the expired Claude key disabled all three features at once while a working OpenAI key was already in the environment. |
+| F1a — Claude reinstatement | **BLOCKED (external)** | Both keys on file return `401 invalid x-api-key` (the new one is `sk-ant-usr-…`, not a Console key). F1 makes this non-blocking: set `CLAUDE_API=sk-ant-api03-…` and Anthropic is used first again with no code change. |
+| F2 — Academy teacher grading (rubric scoring) | **IMPLEMENTED** (this PR) | The submission page sent `maximumPoints` as every criterion's score, so "Grade" recorded a perfect rubric for every student. Now per-criterion points (bounded by their own maximum) and notes, a computed total, an explicit refusal to grade while any criterion is unscored, and an optional overall override. Arithmetic lives in `apps/web/src/lib/academyGrading.ts` (9 tests), including "never substitutes the maximum for a missing score". |
+| F3 — Academy assignment authoring | **NOT STARTED** | `academy.createAssignment` (title, brief, due date, max score, rubric criteria, attempts, required workspace stage) exists in the API and is called from **nowhere**; teachers can only import template assignments. Next gap after F2. |
+| F4 — Academy roster and invite management | **NOT STARTED** | Class page shows members and the invite code read-only; no remove/role-change/rotate. |
+| F5 — Academy due-date enforcement | **NOT STARTED** | `submitAssignment` enforces resubmission and attempt limits, not `dueAt`. |
+| F6 — Feature-length (long-form) generation | **DESIGNED — memo pending** | Phase 10 is deliberately memo-first: take-model question, per-second credit rate, live-directing surface. Measured ceilings: ~15 s/scene, 3–6-scene templates, 280 credits/scene, single ffmpeg pass capped at 10 min (~4–5 min finished), no narration TTS, hardcoded 1,000-credit ceiling in `produce`. |
+
+---
+
 ## Product backlog (not started)
 
 Ordered by leverage. Do not start more than one of these at a time.

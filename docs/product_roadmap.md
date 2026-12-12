@@ -9,6 +9,18 @@
 
 ---
 
+## 0. Current state — 2026-12-12
+
+Three things changed here that the phase list below does not yet reflect:
+
+**Text generation is no longer Claude-only.** The story narrative engine, the Director and Homer's interpreter each called Anthropic directly. When that key expired, all three fell back at once while a working OpenAI key sat unused in the environment. They now share `lib/llm/textProvider` — `LLM_PROVIDER_ORDER` (default `anthropic,openai`), filtered to configured keys, with a failing provider falling through to the next and the reason for each failure preserved in the error. The feature gates ask "is any text provider configured", not "is Claude configured". **Claude returns the moment a valid `sk-ant-api03-…` key is installed; no code change.**
+
+**Academy is functionally complete except teacher grading, which is the one place the UI lied.** Courses from templates, classes, invite codes, memberships, assignments (template-imported), submissions with attempt/resubmission rules, instructor review with summary/score/rubric rows/comments, student notifications and analytics are all wired end to end. The submission page, however, sent `maximumPoints` as the score for **every** rubric criterion — "Grade" recorded a perfect rubric for every student, always. Per-criterion scoring with notes, a computed total, and a refusal to grade while any criterion is unscored now replace it (`apps/web/src/lib/academyGrading.ts`, 9 tests). Remaining gaps, in order: **assignment authoring** (`createAssignment` exists in the API, no UI), **roster and invite management** (read-only today), **due-date enforcement on submit**, and a **bulk grading queue**.
+
+**Feature-length generation is still a decision, not a build.** Phase 10 below is a memo-first phase and remains so. The measured ceilings that memo has to answer: ~15 s per scene (3 shots × 5–6 s), 3–6 scenes per plan template (no planner for a 40-scene film), 280 credits per scene (1 min ≈ 1,120 measured; 30 min ≈ 33,600), a single ffmpeg assembly pass with a 10-minute wall-clock cap (~4–5 min of finished film), no narration TTS wired, and a hardcoded 1,000-credit ceiling in `produce`.
+
+---
+
 ## 1. Executive Summary
 
 Raivstream has evolved from an initial generative-AI storytelling concept into a functioning platform with:
