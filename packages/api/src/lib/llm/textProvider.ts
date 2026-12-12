@@ -44,7 +44,13 @@ export interface TextProviderDeps {
 }
 
 export const ANTHROPIC_VERSION = '2023-06-01';
-const ANTHROPIC_DEFAULT_MODEL = 'claude-sonnet-4-5-20250929';
+/**
+ * Current Sonnet line. Bump this when Anthropic retires a model: `claude-sonnet-4-5` began returning
+ * `404 not_found_error ... retired on 2026-11-30`, and because every caller falls through to OpenAI, a retired default is
+ * invisible — it just quietly costs the Claude path. `pnpm llm:probe --confirm` answers "does the configured model answer"
+ * in one call.
+ */
+export const ANTHROPIC_DEFAULT_MODEL = 'claude-sonnet-5-5';
 const OPENAI_DEFAULT_MODEL = 'gpt-4o-mini';
 const DEFAULT_TIMEOUT_MS = 60_000;
 
@@ -95,36 +101,76 @@ async function callAnthropic(
   const key = anthropicKey(deps.env);
   if (!key) throw new Error('anthropic: no key');
   const model = anthropicModel(deps.env, request.anthropicModel);
+  const url = `${deps.env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com'}/v1/messages`;
 
-  const response = await deps.fetchImpl(`${deps.env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com'}/v1/messages`, {
-    method: 'POST',
-    signal: AbortSignal.timeout(request.timeoutMs ?? DEFAULT_TIMEOUT_MS),
-    headers: {
-      'x-api-key': key,
-      'anthropic-version': ANTHROPIC_VERSION,
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: request.maxTokens,
-      ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
-      system: request.system,
-      messages: request.messages,
-    }),
-  });
+  const send = (includeTemperature: boolean, maxTokens = request.maxTokens) =>
+    deps.fetchImpl(url, {
+      method: 'POST',
+      signal: AbortSignal.timeout(request.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+      headers: {
+        'x-api-key': key,
+        'anthropic-version': ANTHROPIC_VERSION,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: maxTokens,
+        ...(includeTemperature && request.temperature !== undefined ? { temperature: request.temperature } : {}),
+        system: request.system,
+        messages: request.messages,
+      }),
+    });
+
+  let response = await send(true);
+  let detail = '';
 
   if (!response.ok) {
-    const detail = await response.text().catch(() => '');
+    detail = await response.text().catch(() => '');
+    // Claude 5.x rejects `temperature` outright (`invalid_request_error: temperature is deprecated for this model`).
+    // Callers still pass one for determinism on models that accept it, so retry once without it rather than making every
+    // caller model-aware. Anything else (retired model, bad key, rate limit) keeps failing so it stays visible.
+    if (response.status === 400 && /temperature/i.test(detail) && /deprecat/i.test(detail) && request.temperature !== undefined) {
+      response = await send(false);
+      detail = response.ok ? '' : await response.text().catch(() => '');
+    }
+  }
+
+  if (!response.ok) {
     throw new Error(`anthropic: ${response.status}${detail ? ` ${detail.slice(0, 200)}` : ''}`);
   }
 
-  const payload = (await response.json()) as { content?: Array<{ type: string; text?: string }> };
-  const text = (payload.content ?? [])
+  let payload = (await response.json()) as {
+    content?: Array<{ type: string; text?: string }>;
+    stop_reason?: string;
+  };
+  let text = textFrom(payload);
+
+  // Claude 5.x spends part of `max_tokens` on `thinking` blocks before writing any text. A caller that sized the budget for
+  // text alone (the Director derives it from a character ceiling) can therefore get a technically successful response with
+  // no text at all. A budget is only a cap — billing follows the tokens actually produced — so retrying with double the
+  // room is free when unused and the difference between a prompt and "empty response" when not.
+  if (!text.trim() && payload.stop_reason === 'max_tokens') {
+    response = await send(true, Math.min(request.maxTokens * 2, 32_000));
+    if (!response.ok) {
+      detail = await response.text().catch(() => '');
+      throw new Error(`anthropic: ${response.status}${detail ? ` ${detail.slice(0, 200)}` : ''}`);
+    }
+    payload = (await response.json()) as typeof payload;
+    text = textFrom(payload);
+  }
+
+  if (!text.trim()) {
+    const blockTypes = (payload.content ?? []).map((block) => block.type).join(',') || 'none';
+    throw new Error(`anthropic: no text (stop_reason=${payload.stop_reason ?? 'unknown'}, blocks=${blockTypes})`);
+  }
+  return { text, provider: 'anthropic', model };
+}
+
+function textFrom(payload: { content?: Array<{ type: string; text?: string }> }) {
+  return (payload.content ?? [])
     .filter((block) => block.type === 'text')
     .map((block) => block.text ?? '')
     .join('');
-  if (!text.trim()) throw new Error('anthropic: empty response');
-  return { text, provider: 'anthropic', model };
 }
 
 async function callOpenAi(
