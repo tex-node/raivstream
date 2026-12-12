@@ -29,7 +29,7 @@ export const NARRATIVE_ENGINE_FLAG = 'STORY_NARRATIVE_ENGINE_ENABLED';
 // Sonnet-class default — the PRD's "Claude 3.5 Sonnet" maps to the current
 // Sonnet line on this account (`claude-sonnet-4-5`; the legacy 3.5 model
 // aliases return 404 here). Overridable via CLAUDE_STORY_MODEL.
-export const CLAUDE_DEFAULT_MODEL = 'claude-sonnet-4-5';
+export const CLAUDE_DEFAULT_MODEL = 'claude-sonnet-5-5';
 export const CLAUDE_ANTHROPIC_VERSION = ANTHROPIC_VERSION;
 
 /**

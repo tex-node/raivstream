@@ -17,7 +17,7 @@ import { completeText, textGenerationConfigured } from '../llm/textProvider';
 
 export { MOVIE_DIRECTOR_SYSTEM_PROMPT };
 
-const DEFAULT_DIRECTOR_MODEL = 'claude-sonnet-4-5';
+const DEFAULT_DIRECTOR_MODEL = 'claude-sonnet-5-5';
 const REQUEST_TIMEOUT_MS = 120_000;
 
 export const DIRECTOR_MAX_SCENES = 6;
@@ -249,7 +249,9 @@ export class MovieDirector {
     if (!this.isConfigured) throw new Error('Director is not configured (set CLAUDE_API / ANTHROPIC_API_KEY or OPENAI_API_KEY)');
     const ceiling = input.charCeiling;
     // ~4 chars per token, plus headroom for markers and the repair pass.
-    const maxTokens = Math.min(16_000, Math.ceil((ceiling / 3) * input.sceneCount) + 800);
+    // Claude 5.x spends part of this budget on 	hinking blocks before writing text, so the old +800 headroom for markers
+    // and the repair pass could be consumed before a single character of prompt existed. A budget is only a cap.
+    const maxTokens = Math.min(16_000, Math.ceil((ceiling / 3) * input.sceneCount) + 3_000);
 
     const conversation = buildConversation(input);
     const raw = await this.callModel(conversation, maxTokens);

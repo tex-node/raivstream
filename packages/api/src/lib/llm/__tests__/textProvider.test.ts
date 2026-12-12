@@ -5,6 +5,7 @@ import {
   textProviders,
   openaiModel,
   anthropicModel,
+  ANTHROPIC_DEFAULT_MODEL,
 } from '../textProvider';
 
 /**
@@ -51,7 +52,7 @@ describe('provider selection', () => {
   });
 
   it('keeps provider-specific model defaults and overrides', () => {
-    expect(anthropicModel({})).toBe('claude-sonnet-4-5-20250929');
+    expect(anthropicModel({})).toBe(ANTHROPIC_DEFAULT_MODEL);
     expect(anthropicModel({}, 'claude-x')).toBe('claude-x');
     expect(anthropicModel({ CLAUDE_STORY_MODEL: 'claude-story' })).toBe('claude-story');
     expect(openaiModel({})).toBe('gpt-4o-mini');
@@ -69,7 +70,7 @@ describe('completeText', () => {
 
     const result = await completeText({ env: { CLAUDE_API: 'k', OPENAI_API_KEY: 'o' }, fetchImpl }, request);
 
-    expect(result).toEqual({ text: 'from anthropic', provider: 'anthropic', model: 'claude-sonnet-4-5-20250929' });
+    expect(result).toEqual({ text: 'from anthropic', provider: 'anthropic', model: ANTHROPIC_DEFAULT_MODEL });
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toContain('api.anthropic.com/v1/messages');
     expect(calls[0].body.system).toBe(request.system);
@@ -154,5 +155,69 @@ describe('completeText', () => {
   it('treats an empty reply as a provider failure, not an answer', async () => {
     const fetchImpl = vi.fn(async () => jsonResponse({ choices: [{ message: { content: '   ' } }] }));
     await expect(completeText({ env: { OPENAI_API_KEY: 'o' }, fetchImpl }, request)).rejects.toThrow(/All text providers failed/);
+  });
+
+  it('retries Anthropic once without temperature when the model deprecates it', async () => {
+    // Claude 5.x: `invalid_request_error: temperature is deprecated for this model`. Callers still pass a temperature for
+    // the models that accept it, so the surface drops it and retries instead of forcing every caller to be model-aware.
+    const bodies: any[] = [];
+    const fetchImpl = vi.fn(async (_url: any, init: any) => {
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      if (body.temperature !== undefined) {
+        return jsonResponse({ type: 'error', error: { type: 'invalid_request_error', message: '`temperature` is deprecated for this model.' } }, 400);
+      }
+      return jsonResponse(ANTHROPIC_OK);
+    });
+
+    const result = await completeText({ env: { CLAUDE_API: 'k', OPENAI_API_KEY: 'o' }, fetchImpl }, { ...request, temperature: 0.8 });
+
+    expect(result.provider).toBe('anthropic');
+    expect(result.text).toBe('from anthropic');
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0].temperature).toBe(0.8);
+    expect(bodies[1]).not.toHaveProperty('temperature');
+  });
+
+  it('retries with a larger budget when thinking consumed it all before any text', async () => {
+    // Claude 5.x writes `thinking` blocks first and bills them from `max_tokens`. A caller that sized the budget for text
+    // alone gets a 200 with no text block — which is the difference between a prompt and "empty response".
+    const bodies: any[] = [];
+    const fetchImpl = vi.fn(async (_url: any, init: any) => {
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      if (body.max_tokens <= 4000) {
+        return jsonResponse({ content: [{ type: 'thinking', thinking: '…' }], stop_reason: 'max_tokens' });
+      }
+      return jsonResponse({ content: [{ type: 'text', text: 'the prompt' }], stop_reason: 'end_turn' });
+    });
+
+    const result = await completeText({ env: { CLAUDE_API: 'k' }, fetchImpl }, { ...request, maxTokens: 4000 });
+
+    expect(result.text).toBe('the prompt');
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1].max_tokens).toBe(8000);
+  });
+
+  it('reports the stop reason and block types when there is still no text', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ content: [{ type: 'thinking', thinking: '…' }], stop_reason: 'end_turn' }));
+    await expect(completeText({ env: { CLAUDE_API: 'k' }, fetchImpl }, request)).rejects.toThrow(/no text.*end_turn.*thinking/s);
+  });
+
+  it('does not retry a retired model — that failure must stay visible', async () => {
+    const seen: string[] = [];
+    const fetchImpl = vi.fn(async (url: any) => {
+      seen.push(String(url));
+      if (String(url).includes('anthropic')) {
+        return jsonResponse({ type: 'error', error: { type: 'not_found_error', message: 'model: claude-x was retired on 2026-11-30.' } }, 404);
+      }
+      return jsonResponse(OPENAI_OK);
+    });
+
+    const result = await completeText({ env: { CLAUDE_API: 'k', OPENAI_API_KEY: 'o' }, fetchImpl }, { ...request, temperature: 0.8 });
+
+    expect(result.provider).toBe('openai');
+    // one Anthropic attempt only, then the fall-through — not a silent second Anthropic try
+    expect(seen.filter((url) => url.includes('anthropic'))).toHaveLength(1);
   });
 });
