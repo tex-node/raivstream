@@ -22,6 +22,7 @@ export default function LongFilmPage() {
   const targetSeconds = Math.round(Number(minutes) * 60);
   const validLength = Number.isFinite(targetSeconds) && targetSeconds >= 120 && targetSeconds <= 600;
   const start = trpc.creative.production.startLongFilm.useMutation();
+  const narrate = trpc.creative.production.narrateLongFilm.useMutation();
   const [confirming, setConfirming] = useState(false);
   const plan = trpc.creative.production.longFilmPlan.useQuery(
     { projectId, targetSeconds },
