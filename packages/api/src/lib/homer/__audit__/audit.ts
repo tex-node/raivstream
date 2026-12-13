@@ -67,7 +67,7 @@ async function main() {
   console.log('═'.repeat(60));
   console.log('HOMER AI ACCEPTANCE AUDIT');
   console.log(`Date: ${new Date().toISOString()}`);
-  console.log(`Model: ${process.env['HOMER_INTERPRETER_MODEL'] ?? 'claude-sonnet-4-5 (default)'}`);
+  console.log(`Model: ${process.env['HOMER_INTERPRETER_MODEL'] ?? 'claude-sonnet-5-5 (default)'}`);
   console.log(`HOMER_INTERPRETER_ENABLED: ${process.env['HOMER_INTERPRETER_ENABLED']}`);
   console.log(`CLAUDE_API present: ${Boolean(process.env['CLAUDE_API'] ?? process.env['ANTHROPIC_API_KEY'])}`);
   console.log(`isHomerInterpreterEnabled(): ${isHomerInterpreterEnabled(process.env)}`);
@@ -307,7 +307,7 @@ async function main() {
   console.log('AUDIT SUMMARY');
   console.log('═'.repeat(60));
   console.log(`Real Claude API calls: ${aiCalls}`);
-  console.log(`Model: ${process.env['HOMER_INTERPRETER_MODEL'] ?? 'claude-sonnet-4-5'}`);
+  console.log(`Model: ${process.env['HOMER_INTERPRETER_MODEL'] ?? 'claude-sonnet-5-5'}`);
   const passed = results.filter(r => r.pass).length;
   const failed = results.filter(r => !r.pass).length;
   console.log('\nSCORECARD:');
