@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { creativeProcedure, router } from '../../trpc';
 import { productionPlanService } from '../../lib/creative/production/service';
 import { recoverStuckProductions } from '../../lib/creative/production/runner';
+import { buildLongFilmPlan, LONG_FILM_MAX_SECONDS, LONG_FILM_MIN_SECONDS } from '../../lib/creative/production/longFilm';
 import { buildRunDiagnostics } from '../../lib/creative/production/diagnostics';
 import { isCreativePreviewEnabled, isCreativeProductionEnabled } from '../../lib/creative/featureFlags';
 import { CreativeError } from '../../lib/creative/shared/errors';
@@ -36,6 +37,49 @@ export const creativeProductionRouter = router({
         if (error instanceof TRPCError) throw error;
         throw toTrpcError(error, 'Plan building failed.');
       }
+    }),
+
+  /**
+   * Long-film pre-flight (10.1, 2026-12-13). Plans a film of the requested length in chapters and returns the money before
+   * anything is generated: scene count, chapter boundaries, credits and naira, and the per-plan ceiling a run would be
+   * held to. Reads the same `buildLongFilmPlan` a charge would read, so the preview cannot drift from the charge.
+   */
+  longFilmPlan: creativeProcedure
+    .input(z.object({ projectId: z.string(), targetSeconds: z.number().int().min(LONG_FILM_MIN_SECONDS - 60).max(LONG_FILM_MAX_SECONDS + 600) }))
+    .query(async ({ ctx, input }) => {
+      if (!isCreativePreviewEnabled()) throw new TRPCError({ code: 'FORBIDDEN', message: 'Raivstream 5.0 preview is not enabled.' });
+      const project = await ctx.prisma.creativeProject.findFirst({
+        where: { id: input.projectId, userId: ctx.user.id },
+        select: { projectType: true, brief: true, bible: true },
+      });
+      if (!project) throw new TRPCError({ code: 'NOT_FOUND', message: 'Creative project not found.' });
+
+      const result = buildLongFilmPlan({
+        projectType: project.projectType,
+        targetSeconds: input.targetSeconds,
+        brief: project.brief as never,
+        bible: project.bible as never,
+      });
+      if (result.blocked) throw new TRPCError({ code: 'BAD_REQUEST', message: result.blocked });
+
+      return {
+        targetSeconds: result.targetSeconds,
+        sceneCount: result.sceneCount,
+        totalRuntimeSeconds: result.totalRuntimeSeconds,
+        chapters: result.chapters,
+        estimatedCredits: result.estimatedCredits,
+        estimatedNaira: result.estimatedNaira,
+        creditCeiling: result.creditCeiling,
+        notes: result.notes,
+        scenes: (result.plan?.scenes ?? []).map((scene) => ({
+          sceneId: scene.sceneId,
+          order: scene.order,
+          title: scene.title,
+          beat: scene.beat,
+          estimatedDurationSeconds: scene.estimatedDurationSeconds,
+          shotCount: scene.shots.length,
+        })),
+      };
     }),
 
   /** Read the stored plan + preview. */
