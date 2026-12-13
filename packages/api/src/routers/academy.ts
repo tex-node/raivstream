@@ -453,6 +453,51 @@ export const academyRouter = router({
     return { memberships, feedback };
   }),
 
+  /**
+   * The review queue (2026-12-13). `instructorDashboard` already returned 25 awaiting submissions for a summary card; this
+   * is the surface for working through them — every reviewable class, a class filter, and the fields the queue needs to
+   * triage (student, assignment, submitted date, and whether it landed after the deadline).
+   *
+   * "Bulk" here means one screen for many submissions, not one grade applied to many. Grading creative work in batches would
+   * record the same rubric for different films, which is the failure the rubric page was just fixed for.
+   */
+  reviewQueue: protectedProcedure
+    .input(z.object({ classId: z.string().optional() }).optional())
+    .query(async ({ ctx, input }) => {
+      const classes = await (ctx.prisma as any).academyClass.findMany({
+        where: isAdmin(ctx) ? {} : {
+          OR: [
+            { instructorId: ctx.user.id },
+            { memberships: { some: { userId: ctx.user.id, role: { in: ['INSTRUCTOR', 'TEACHING_ASSISTANT'] }, status: 'ACTIVE' } } },
+          ],
+        },
+        orderBy: { updatedAt: 'desc' },
+        select: { id: true, title: true, course: { select: { title: true } } },
+      });
+      const classIds: string[] = input?.classId ? classes.filter((klass: any) => klass.id === input.classId).map((klass: any) => klass.id) : classes.map((klass: any) => klass.id);
+      if (classIds.length === 0) return { classes, items: [] };
+
+      const items = await (ctx.prisma as any).academySubmission.findMany({
+        where: { assignment: { classId: { in: classIds } }, status: { in: ['SUBMITTED', 'RESUBMITTED', 'IN_REVIEW'] } },
+        orderBy: { submittedAt: 'asc' },
+        take: 100,
+        include: {
+          student: { select: { id: true, displayName: true, username: true } },
+          assignment: {
+            select: {
+              id: true,
+              title: true,
+              dueAt: true,
+              maximumScore: true,
+              classId: true,
+              class: { select: { id: true, title: true } },
+            },
+          },
+        },
+      });
+      return { classes, items };
+    }),
+
   instructorDashboard: protectedProcedure.query(async ({ ctx }) => {
     await trackAcademy(ctx, 'academy_opened', { surface: 'instructor_dashboard' });
     const classes = await (ctx.prisma as any).academyClass.findMany({
