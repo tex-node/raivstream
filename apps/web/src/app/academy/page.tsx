@@ -99,6 +99,7 @@ export default function AcademyHomePage() {
             <p className="text-sm font-black uppercase text-amber-400">Instructor Dashboard</p>
             <h2 className="text-2xl font-black">Review Queue</h2>
             <p className="mt-2 text-sm font-bold text-[var(--noc-t4)]">{awaitingReview.length} submissions awaiting review.</p>
+            <Link href="/academy/review" className="mt-3 inline-block rounded-xl bg-[var(--noc-blue)] px-4 py-2 text-sm font-black text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60">Open Review Queue</Link>
             <div className="mt-4 grid gap-2">
               {instructorClasses.slice(0, 4).map((klass: any) => (
                 <Link key={klass.id} href={`/academy/classes/${klass.id}`} className="rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-black hover:border-[var(--noc-blue)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60">{klass.title}</Link>
