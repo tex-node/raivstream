@@ -95,6 +95,19 @@ async function requireInstructorAccess(ctx: Context, classId: string) {
   return access;
 }
 
+/**
+ * Roster and invite management (F4). Stricter than `requireInstructorAccess` on purpose: a teaching assistant can create
+ * assignments and grade, but cannot remove people, change roles, or rotate the class code — those are the instructor's.
+ */
+async function requireClassOwnerAccess(ctx: Context, classId: string) {
+  const access = await requireClassAccess(ctx, classId);
+  const isOwner = isAdmin(ctx) || access.class.instructorId === ctx.user!.id || access.class.course.ownerId === ctx.user!.id;
+  if (!isOwner) {
+    throw new TRPCError({ code: 'FORBIDDEN', message: 'Only the class instructor can manage the roster or the invite code.' });
+  }
+  return access;
+}
+
 async function requireCourseOwner(ctx: Context, courseId: string) {
   const course = await (ctx.prisma as any).academyCourse.findUnique({ where: { id: courseId } });
   if (!course) throw new TRPCError({ code: 'NOT_FOUND', message: 'Academy course not found.' });
@@ -312,6 +325,13 @@ export const academyRouter = router({
         const count = await (ctx.prisma as any).academyClassMembership.count({ where: { classId: klass.id, role: 'STUDENT', status: 'ACTIVE' } });
         if (count >= klass.maximumStudents) throw new TRPCError({ code: 'FORBIDDEN', message: 'This class is full.' });
       }
+      // A removal is not undone by whoever still holds the old code: only the instructor's `restoreMember` reopens the seat.
+      const existing = await (ctx.prisma as any).academyClassMembership.findUnique({
+        where: { classId_userId: { classId: klass.id, userId: ctx.user.id } },
+      });
+      if (existing?.status === 'REMOVED') {
+        throw new TRPCError({ code: 'FORBIDDEN', message: 'You were removed from this class. Ask your instructor to restore your place.' });
+      }
       const membership = await (ctx.prisma as any).academyClassMembership.upsert({
         where: { classId_userId: { classId: klass.id, userId: ctx.user.id } },
         update: { role: 'STUDENT', status: 'ACTIVE', lastActiveAt: new Date() },
@@ -320,6 +340,94 @@ export const academyRouter = router({
       await notifyAcademy(ctx, { recipientId: klass.instructorId, type: 'ACADEMY_STUDENT_JOINED' });
       await trackAcademy(ctx, 'student_joined_class', { classId: klass.id });
       return membership;
+    }),
+
+  // ─── Roster and invite management (F4, 2026-12-13) ───────────────────────────────────────────────────────────────
+  // Before these four procedures the roster was read-only: a teacher could see who joined and could not remove anyone, and
+  // the invite code printed on the class page could not be changed — so a code shared wider than intended was permanent.
+  // Removal is soft (`status: REMOVED`) because submissions, comments and progress hang off the membership's user, and a
+  // mistaken removal has to be undoable; `restoreMember` is that undo, and `joinClass` refuses a REMOVED membership so a
+  // removal is not undone by whoever still has the old code.
+
+  updateMemberRole: protectedProcedure
+    .input(z.object({ classId: z.string(), membershipId: z.string(), role: z.enum(['STUDENT', 'TEACHING_ASSISTANT']) }))
+    .mutation(async ({ ctx, input }) => {
+      const access = await requireClassOwnerAccess(ctx, input.classId);
+      const membership = await (ctx.prisma as any).academyClassMembership.findUnique({ where: { id: input.membershipId } });
+      if (!membership || membership.classId !== input.classId) {
+        throw new TRPCError({ code: 'NOT_FOUND', message: 'That member is not in this class.' });
+      }
+      if (membership.userId === access.class.instructorId) {
+        throw new TRPCError({ code: 'FORBIDDEN', message: 'The class instructor’s role cannot be changed here.' });
+      }
+      if (membership.userId === ctx.user!.id) {
+        throw new TRPCError({ code: 'FORBIDDEN', message: 'You cannot change your own role.' });
+      }
+      const updated = await (ctx.prisma as any).academyClassMembership.update({
+        where: { id: input.membershipId },
+        data: { role: input.role },
+      });
+      await trackAcademy(ctx, 'member_role_changed', { classId: input.classId, role: input.role, previous: membership.role });
+      return updated;
+    }),
+
+  removeMember: protectedProcedure
+    .input(z.object({ classId: z.string(), membershipId: z.string() }))
+    .mutation(async ({ ctx, input }) => {
+      const access = await requireClassOwnerAccess(ctx, input.classId);
+      const membership = await (ctx.prisma as any).academyClassMembership.findUnique({ where: { id: input.membershipId } });
+      if (!membership || membership.classId !== input.classId) {
+        throw new TRPCError({ code: 'NOT_FOUND', message: 'That member is not in this class.' });
+      }
+      if (membership.userId === access.class.instructorId) {
+        throw new TRPCError({ code: 'FORBIDDEN', message: 'The class instructor cannot be removed from their own class.' });
+      }
+      if (membership.userId === ctx.user!.id) {
+        throw new TRPCError({ code: 'FORBIDDEN', message: 'You cannot remove yourself from the class.' });
+      }
+      const updated = await (ctx.prisma as any).academyClassMembership.update({
+        where: { id: input.membershipId },
+        data: { status: 'REMOVED' },
+      });
+      await trackAcademy(ctx, 'member_removed', { classId: input.classId, role: membership.role });
+      return updated;
+    }),
+
+  restoreMember: protectedProcedure
+    .input(z.object({ classId: z.string(), membershipId: z.string() }))
+    .mutation(async ({ ctx, input }) => {
+      await requireClassOwnerAccess(ctx, input.classId);
+      const membership = await (ctx.prisma as any).academyClassMembership.findUnique({ where: { id: input.membershipId } });
+      if (!membership || membership.classId !== input.classId) {
+        throw new TRPCError({ code: 'NOT_FOUND', message: 'That member is not in this class.' });
+      }
+      if (membership.status !== 'REMOVED') {
+        throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'That member is already active.' });
+      }
+      const updated = await (ctx.prisma as any).academyClassMembership.update({
+        where: { id: input.membershipId },
+        data: { status: 'ACTIVE', lastActiveAt: new Date() },
+      });
+      await trackAcademy(ctx, 'member_restored', { classId: input.classId });
+      return updated;
+    }),
+
+  rotateInviteCode: protectedProcedure
+    .input(z.object({ classId: z.string() }))
+    .mutation(async ({ ctx, input }) => {
+      await requireInstructorAccess(ctx, input.classId);
+      let inviteCode = makeInviteCode();
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const existing = await (ctx.prisma as any).academyClass.findUnique({ where: { inviteCode } });
+        if (!existing) break;
+        inviteCode = makeInviteCode();
+      }
+      const updated = await (ctx.prisma as any).academyClass.update({
+        where: { id: input.classId },
+        data: { inviteCode },
+      });
+      await trackAcademy(ctx, 'invite_code_rotated', { classId: input.classId });
+      return { inviteCode: updated.inviteCode };
     }),
 
   studentDashboard: protectedProcedure.query(async ({ ctx }) => {
