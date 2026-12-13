@@ -22,12 +22,22 @@ export default function AcademyAssignmentPage() {
   const assignment = trpc.academy.getAssignment.useQuery({ assignmentId }, { enabled: Boolean(assignmentId) });
   const projects = trpc.academy.listStudentProjects.useQuery();
   const submit = trpc.academy.submitAssignment.useMutation({ onSuccess: () => utils.academy.getAssignment.invalidate({ assignmentId }) });
+  const updateAssignment = trpc.academy.updateAssignment.useMutation({ onSuccess: () => { setDueInput(''); utils.academy.getAssignment.invalidate({ assignmentId }); } });
   const [projectId, setProjectId] = useState('');
   const [submissionText, setSubmissionText] = useState('');
+  const [dueInput, setDueInput] = useState('');
 
   const data: any = assignment.data?.assignment;
   const mySubmission: any = assignment.data?.mySubmission;
   const selectedProjectId = projectId || mySubmission?.projectId || '';
+  const viewerRole: string = assignment.data?.viewerRole ?? 'STUDENT';
+  const isStaff = viewerRole === 'INSTRUCTOR' || viewerRole === 'TEACHING_ASSISTANT';
+  const dueDate = data?.dueAt ? new Date(data.dueAt) : null;
+  const pastDue = Boolean(dueDate && dueDate.getTime() < Date.now());
+  // A revision request is the instructor asking for this work, so it reopens the door past the deadline — the same rule
+  // `submitAssignment` enforces server-side.
+  const revisionOpen = mySubmission?.status === 'REVISION_REQUESTED';
+  const closed = Boolean(data && (data.status === 'CLOSED' || (pastDue && !revisionOpen)));
   const workspaceUrl = useMemo(() => {
     if (!selectedProjectId || !data) return '/story-playground';
     const tab = tabForStage(data.requiredWorkspaceStage);
@@ -50,7 +60,9 @@ export default function AcademyAssignmentPage() {
                 <p className="text-sm font-black uppercase text-[var(--noc-blue)]">{statusLabel(data.deliverableType)}</p>
                 <h2 className="text-2xl font-black">Instructions</h2>
               </div>
-              <span className="rounded-full bg-amber-500/10 px-3 py-1 text-xs font-black text-amber-400">Due {dateLabel(data.dueAt)}</span>
+              <span className={`rounded-full px-3 py-1 text-xs font-black ${closed ? 'bg-red-500/10 text-red-400' : pastDue ? 'bg-amber-500/10 text-amber-400' : 'bg-amber-500/10 text-amber-400'}`}>
+                {data.status === 'CLOSED' ? 'Closed' : pastDue ? `Closed ${dateLabel(data.dueAt)}` : `Due ${dateLabel(data.dueAt)}`}
+              </span>
             </div>
             <p className="mt-4 whitespace-pre-wrap font-semibold leading-7 text-[var(--noc-t2)]">{data.instructions || data.brief}</p>
             <div className="mt-5 flex flex-wrap gap-3">
@@ -69,12 +81,55 @@ export default function AcademyAssignmentPage() {
               </select>
               <textarea value={submissionText} onChange={(event) => setSubmissionText(event.target.value)} placeholder="Add a creative statement, reflection, or notes for your instructor." className="min-h-32 rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-semibold text-[var(--noc-t1)] placeholder:text-[var(--noc-t6)] outline-none focus:border-[var(--noc-blue)]" />
               <div className="flex flex-wrap gap-3">
-                <button onClick={() => submit.mutate({ assignmentId, projectId: selectedProjectId || undefined, submissionText: submissionText || undefined })} disabled={submit.isPending || !selectedProjectId} className="rounded-xl bg-[#2fbf71] px-4 py-3 font-black text-white disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2fbf71]/60">Submit Work</button>
+                <button
+                  onClick={() => submit.mutate({ assignmentId, projectId: selectedProjectId || undefined, submissionText: submissionText || undefined })}
+                  disabled={submit.isPending || !selectedProjectId || closed}
+                  className="rounded-xl bg-[#2fbf71] px-4 py-3 font-black text-white disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2fbf71]/60"
+                >
+                  Submit Work
+                </button>
                 <Link href="/story-playground" className="rounded-xl bg-[#ffcf4a] px-4 py-3 font-black text-[#172033] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60">Create New Story</Link>
               </div>
+              {closed && !isStaff && (
+                <p className="rounded-xl bg-red-500/10 p-3 text-sm font-bold text-red-400">
+                  {data.status === 'CLOSED'
+                    ? 'This assignment is closed and is no longer accepting submissions.'
+                    : `This assignment closed on ${dateLabel(data.dueAt)}. Ask your instructor for an extension.`}
+                </p>
+              )}
               {submit.error && <p className="text-sm font-bold text-[var(--noc-magenta)]">{submit.error.message}</p>}
             </div>
           </Card>
+
+          {isStaff && (
+            <Card>
+              <p className="text-sm font-black uppercase text-[var(--noc-purple)]">Instructor Tools</p>
+              <h2 className="text-2xl font-black">Deadline and status</h2>
+              <p className="mt-1 text-sm font-semibold text-[var(--noc-t4)]">A closed assignment accepts no submissions; extending the deadline reopens it for everyone who is not mid-revision.</p>
+              <div className="mt-3 flex flex-wrap items-end gap-2">
+                <label className="grid gap-1">
+                  <span className="text-xs font-black uppercase text-[var(--noc-t4)]">New deadline</span>
+                  <input type="date" value={dueInput} onChange={(event) => setDueInput(event.target.value)} className="rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-3 py-2 font-bold text-[var(--noc-t1)]" />
+                </label>
+                <button
+                  onClick={() => dueInput && updateAssignment.mutate({ assignmentId, dueAt: new Date(`${dueInput}T23:59:59`).toISOString() })}
+                  disabled={!dueInput || updateAssignment.isPending}
+                  className="rounded-xl bg-[var(--noc-blue)] px-4 py-3 text-sm font-black text-white disabled:opacity-40"
+                >
+                  Set deadline
+                </button>
+                <button onClick={() => updateAssignment.mutate({ assignmentId, dueAt: null })} disabled={updateAssignment.isPending} className="rounded-xl border border-[var(--noc-hairline)] px-4 py-3 text-sm font-black text-[var(--noc-t1)] disabled:opacity-40">Clear deadline</button>
+                <button
+                  onClick={() => updateAssignment.mutate({ assignmentId, status: data.status === 'CLOSED' ? 'PUBLISHED' : 'CLOSED' })}
+                  disabled={updateAssignment.isPending}
+                  className="rounded-xl border border-[var(--noc-hairline)] px-4 py-3 text-sm font-black text-[var(--noc-t1)] disabled:opacity-40"
+                >
+                  {data.status === 'CLOSED' ? 'Reopen' : 'Close'}
+                </button>
+              </div>
+              {updateAssignment.error && <p className="mt-2 text-sm font-bold text-red-400">{updateAssignment.error.message}</p>}
+            </Card>
+          )}
         </div>
 
         <div className="space-y-5">

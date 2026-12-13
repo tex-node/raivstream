@@ -583,6 +583,50 @@ export const academyRouter = router({
       return assignment;
     }),
 
+  /**
+   * Editing an assignment (F5, 2026-12-13). Deadlines have to be movable: a blocked late submission whose deadline can
+   * never change would leave a class stuck, and a rubric published with a typo could never be corrected. Publishing a draft
+   * through here notifies the class exactly once (the same notification `createAssignment` sends on publish).
+   */
+  updateAssignment: protectedProcedure
+    .input(z.object({
+      assignmentId: z.string(),
+      title: z.string().min(3).max(160).optional(),
+      brief: z.string().min(3).max(1000).optional(),
+      instructions: z.string().max(5000).nullable().optional(),
+      deliverableType: deliverableTypeSchema.optional(),
+      dueAt: z.string().nullable().optional(),
+      maximumScore: z.number().min(0).max(1000).optional(),
+      rubric: z.array(rubricCriterionSchema).optional(),
+      allowResubmission: z.boolean().optional(),
+      maximumAttempts: z.number().int().min(1).max(20).nullable().optional(),
+      requiredWorkspaceStage: z.string().max(80).nullable().optional(),
+      status: assignmentStatusSchema.optional(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      const existing = await (ctx.prisma as any).academyAssignment.findUnique({ where: { id: input.assignmentId } });
+      if (!existing) throw new TRPCError({ code: 'NOT_FOUND', message: 'Assignment not found.' });
+      await requireInstructorAccess(ctx, existing.classId);
+      // Captured before the update: whether a publish notification is owed depends on the state the row was in, not on the
+      // object the ORM happens to hand back afterwards.
+      const previouslyPublished = existing.status === 'PUBLISHED';
+
+      const data: Record<string, unknown> = {};
+      for (const key of ['title', 'brief', 'instructions', 'deliverableType', 'maximumScore', 'rubric', 'allowResubmission', 'maximumAttempts', 'requiredWorkspaceStage', 'status'] as const) {
+        if (input[key] !== undefined) data[key] = input[key];
+      }
+      if (input.dueAt !== undefined) data.dueAt = input.dueAt === null ? null : new Date(input.dueAt);
+
+      const updated = await (ctx.prisma as any).academyAssignment.update({ where: { id: input.assignmentId }, data });
+
+      if (input.status === 'PUBLISHED' && !previouslyPublished) {
+        const students = await (ctx.prisma as any).academyClassMembership.findMany({ where: { classId: existing.classId, role: 'STUDENT', status: 'ACTIVE' }, select: { userId: true } });
+        await Promise.all(students.map((student: any) => notifyAcademy(ctx, { recipientId: student.userId, type: 'ACADEMY_ASSIGNMENT_PUBLISHED' })));
+      }
+      await trackAcademy(ctx, 'assignment_updated', { classId: existing.classId, assignmentId: input.assignmentId, status: updated.status });
+      return updated;
+    }),
+
   createTemplateAssignments: protectedProcedure
     .input(z.object({ classId: z.string() }))
     .mutation(async ({ ctx, input }) => {
@@ -615,14 +659,15 @@ export const academyRouter = router({
   getAssignment: protectedProcedure
     .input(z.object({ assignmentId: z.string() }))
     .query(async ({ ctx, input }) => {
-      const { assignment } = await getAssignmentWithAccess(ctx, input.assignmentId);
+      const { assignment, access } = await getAssignmentWithAccess(ctx, input.assignmentId);
       await trackAcademy(ctx, 'assignment_opened', { classId: assignment.classId, assignmentId: assignment.id });
       const mySubmission = await (ctx.prisma as any).academySubmission.findFirst({
         where: { assignmentId: input.assignmentId, studentId: ctx.user.id },
         orderBy: { updatedAt: 'desc' },
         include: { comments: { orderBy: { createdAt: 'desc' }, include: { author: { select: { displayName: true, username: true } } } }, rubricScores: { orderBy: { orderIndex: 'asc' } }, project: { select: { id: true, title: true, status: true, updatedAt: true } } },
       });
-      return { assignment, mySubmission };
+      // `viewerRole` lets the assignment page offer the deadline editor to staff only, without re-deriving the rule client-side.
+      return { assignment, mySubmission, viewerRole: access.role };
     }),
 
   getWorkspaceAssignmentContext: protectedProcedure
@@ -654,6 +699,24 @@ export const academyRouter = router({
     .mutation(async ({ ctx, input }) => {
       const { assignment, access } = await getAssignmentWithAccess(ctx, input.assignmentId);
       if (access.role !== 'STUDENT') throw new TRPCError({ code: 'FORBIDDEN', message: 'Only students submit assignments.' });
+      if (assignment.status === 'CLOSED') {
+        throw new TRPCError({ code: 'FORBIDDEN', message: 'This assignment is closed and is no longer accepting submissions.' });
+      }
+      if (assignment.dueAt && assignment.dueAt.getTime() < Date.now()) {
+        // A revision request is the instructor asking for this work, so it reopens the door on an assignment whose deadline
+        // has passed; anything else is late and refused. The deadline is editable (`updateAssignment`) rather than final.
+        const latestForDeadline = await (ctx.prisma as any).academySubmission.findFirst({
+          where: { assignmentId: input.assignmentId, studentId: ctx.user.id },
+          orderBy: { attemptNumber: 'desc' },
+          select: { status: true },
+        });
+        if (latestForDeadline?.status !== 'REVISION_REQUESTED') {
+          throw new TRPCError({
+            code: 'FORBIDDEN',
+            message: `This assignment closed on ${assignment.dueAt.toISOString().slice(0, 10)}. Ask your instructor for an extension.`,
+          });
+        }
+      }
       const latest = await (ctx.prisma as any).academySubmission.findFirst({
         where: { assignmentId: input.assignmentId, studentId: ctx.user.id },
         orderBy: { attemptNumber: 'desc' },

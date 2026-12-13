@@ -91,6 +91,9 @@ export default function AcademySubmissionPage() {
                 <h2 className="text-2xl font-black">{snapshot.projectTitle ?? project?.title ?? 'Story Workspace Project'}</h2>
               </div>
               <span className="rounded-full bg-[var(--noc-blue)]/10 px-3 py-1 text-xs font-black text-[var(--noc-blue)]">Attempt {data.attemptNumber}</span>
+              {data.submittedAt && assignment.dueAt && new Date(data.submittedAt) > new Date(assignment.dueAt) && (
+                <span className="rounded-full bg-amber-500/10 px-3 py-1 text-xs font-black text-amber-400">Late</span>
+              )}
             </div>
             <div className="mt-4 grid gap-3 md:grid-cols-4">
               <div className="rounded-xl bg-[var(--noc-card)] p-3"><p className="text-xs font-black uppercase text-[var(--noc-t4)]">Characters</p><p className="text-2xl font-black">{snapshot.characterCount ?? project?.characterMemory?.length ?? 0}</p></div>
