@@ -138,7 +138,7 @@ export const creativeProductionRouter = router({
       }
     }),
 
-  /** Adapter output (internal seam for Slice 3 â€” not shown to creators). */
+  /** Adapter output (internal seam for Slice 3 — not shown to creators). */
   adapt: creativeProcedure
     .input(z.object({ projectId: z.string() }))
     .query(async ({ ctx, input }) => {
@@ -150,7 +150,7 @@ export const creativeProductionRouter = router({
       }
     }),
 
-  /** Slice 3 â€” start production of an approved plan ("Produce"). */
+  /** Slice 3 — start production of an approved plan ("Produce"). */
   produce: creativeProcedure
     .input(z.object({ projectId: z.string() }))
     .mutation(async ({ ctx, input }) => {
