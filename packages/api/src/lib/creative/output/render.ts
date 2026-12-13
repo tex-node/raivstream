@@ -481,6 +481,11 @@ export async function renderOutputDerivative(
     creatorHandle?: string | null;
     /** Export row id for structured logging. Passed by storyVideoExportService. */
     exportId?: string;
+    /**
+     * Skip the 2s end card (2026-12-13). A chaptered long film renders each chapter through this same function and appends
+     * the card once, to the concatenated film — a card on every chapter would put one every ninety seconds.
+     */
+    omitEndCard?: boolean;
   },
   deps: OutputRenderDeps = {},
 ): Promise<{ assetUrl: string; endCardApplied: boolean; durationSeconds?: number | null }> {
@@ -501,6 +506,8 @@ export async function renderOutputDerivative(
     mainHasAudio: boolean,
     mainDurationSeconds: number,
   ): Promise<{ path: string; applied: boolean; reason: string }> => {
+    // Chaptered renders ask for no card: the card belongs to the film, not to each chapter.
+    if (input.omitEndCard) return { path: mainPath, applied: false, reason: 'omitted' };
     const pre = await preflight();
     if (!pre.ok) {
       const reason = !pre.drawtext ? 'drawtext' : !pre.font ? 'font' : 'other';

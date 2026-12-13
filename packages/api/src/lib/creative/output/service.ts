@@ -18,6 +18,8 @@ import { ASSEMBLY_STALE_MS } from '../jobs/productionWorker';
 import type { CreativeProductionPlanState } from '../production/plan';
 import { deriveOutput, type OutputDerivation, type OutputFormat } from './derivation';
 import { renderOutputDerivative, type OutputRenderDeps, type RenderScene } from './render';
+import { renderChapteredDerivative, shouldChapterScenes } from './chapteredRender';
+import { groupIntoChapters } from '../production/longFilm';
 
 export interface OutputState {
   id: string;
@@ -261,10 +263,25 @@ export class OutputService {
 
       const derivation = deriveOutput('PORTRAIT', null, input.plan.totalRuntimeSeconds ?? 30);
       const creatorHandle = await this.ownerHandle(prisma, input.projectId);
-      const rendered = await renderOutputDerivative(
-        { scenes, derivation, r2Prefix: `creative/${input.projectId}/outputs/${row.id}`, creatorHandle },
-        deps,
-      );
+      // Long plans render in chapters (10.1): each chapter is a checkpoint of at most 90 s of footage, and the film is one
+      // stream-copy concatenation of them. Short plans keep the single-pass path unchanged.
+      const rendered = shouldChapterScenes(scenes.length)
+        ? await renderChapteredDerivative(
+          {
+            scenes,
+            chapters: groupIntoChapters(input.plan.scenes),
+            derivation,
+            r2Prefix: `creative/${input.projectId}/outputs/${row.id}`,
+            projectId: input.projectId,
+            creatorHandle,
+          },
+          {},
+          deps,
+        )
+        : await renderOutputDerivative(
+          { scenes, derivation, r2Prefix: `creative/${input.projectId}/outputs/${row.id}`, creatorHandle },
+          deps,
+        );
       await prisma.creativeOutput.update({
         where: { id: row.id },
         data: {
