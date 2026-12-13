@@ -221,3 +221,41 @@ describe('completeText', () => {
     expect(seen.filter((url) => url.includes('anthropic'))).toHaveLength(1);
   });
 });
+
+describe('spend guard', () => {
+  function fakeGuard(overrides: { check?: () => Promise<void>; record?: (usd: number) => Promise<void> } = {}) {
+    return {
+      check: overrides.check ?? (async () => undefined),
+      record: overrides.record ?? (async () => undefined),
+    };
+  }
+
+  it('falls through to OpenAI when the guard has tripped, without calling Anthropic', async () => {
+    const seen: string[] = [];
+    const fetchImpl = vi.fn(async (url: any) => {
+      seen.push(String(url));
+      return jsonResponse(OPENAI_OK);
+    });
+    const guard = fakeGuard({ check: async () => { throw new Error('guard tripped'); } });
+
+    const result = await completeText({ env: { CLAUDE_API: 'k', OPENAI_API_KEY: 'o' }, fetchImpl, spendGuard: guard as never }, request);
+
+    expect(result.provider).toBe('openai');
+    expect(seen.filter((url) => url.includes('anthropic'))).toHaveLength(0);
+  });
+
+  it('records the usage the provider reported', async () => {
+    const recorded: number[] = [];
+    const fetchImpl = vi.fn(async () => jsonResponse({
+      content: [{ type: 'text', text: 'ok' }],
+      usage: { input_tokens: 1_000_000, output_tokens: 1_000_000 },
+    }));
+    const guard = fakeGuard({ record: async (usd) => { recorded.push(usd); } });
+
+    await completeText({ env: { CLAUDE_API: 'k' }, fetchImpl, spendGuard: guard as never }, request);
+
+    // $3 input + $15 output per million at the default rates.
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toBeCloseTo(18, 6);
+  });
+});
