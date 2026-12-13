@@ -13,6 +13,8 @@
  *
  * The callers keep their own prompts and parsing. This module only knows how to ask a model for text.
  */
+import { defaultSpendGuard, priceUsdForUsage, type SpendGuard } from './spendGuard';
+
 export type TextRole = 'user' | 'assistant';
 export type TextProviderId = 'anthropic' | 'openai';
 
@@ -41,6 +43,8 @@ export interface TextCompletionResult {
 export interface TextProviderDeps {
   fetchImpl?: typeof fetch;
   env?: NodeJS.ProcessEnv;
+  /** Spend guard for the Anthropic provider; defaults to the process-wide one. */
+  spendGuard?: SpendGuard;
 }
 
 export const ANTHROPIC_VERSION = '2023-06-01';
@@ -95,13 +99,25 @@ function openAiTokenField(model: string): 'max_tokens' | 'max_completion_tokens'
 }
 
 async function callAnthropic(
-  deps: Required<TextProviderDeps>,
+  deps: TextProviderDeps & { env: NodeJS.ProcessEnv; fetchImpl: typeof fetch },
   request: TextCompletionRequest,
 ): Promise<TextCompletionResult> {
   const key = anthropicKey(deps.env);
   if (!key) throw new Error('anthropic: no key');
   const model = anthropicModel(deps.env, request.anthropicModel);
   const url = `${deps.env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com'}/v1/messages`;
+  const guard = (deps as TextProviderDeps).spendGuard ?? defaultSpendGuard();
+
+  // The guard runs before the call, not after: over budget, this provider refuses and `completeText` moves to the next one,
+  // so the features keep working on a cheaper provider instead of spending past the ceiling.
+  await guard.check();
+
+  /** Bill what was actually produced, including a 200 whose thinking consumed the budget and is therefore paid for. */
+  const recordUsage = async (payload: { usage?: Parameters<typeof priceUsdForUsage>[0] }) => {
+    await guard.record(priceUsdForUsage(payload.usage ?? {}, deps.env)).catch((error) => {
+      console.warn(`[llm] spend guard could not record usage: ${String((error as Error)?.message ?? error).slice(0, 120)}`);
+    });
+  };
 
   const send = (includeTemperature: boolean, maxTokens = request.maxTokens) =>
     deps.fetchImpl(url, {
@@ -142,7 +158,9 @@ async function callAnthropic(
   let payload = (await response.json()) as {
     content?: Array<{ type: string; text?: string }>;
     stop_reason?: string;
+    usage?: Parameters<typeof priceUsdForUsage>[0];
   };
+  await recordUsage(payload);
   let text = textFrom(payload);
 
   // Claude 5.x spends part of `max_tokens` on `thinking` blocks before writing any text. A caller that sized the budget for
@@ -156,6 +174,7 @@ async function callAnthropic(
       throw new Error(`anthropic: ${response.status}${detail ? ` ${detail.slice(0, 200)}` : ''}`);
     }
     payload = (await response.json()) as typeof payload;
+    await recordUsage(payload);
     text = textFrom(payload);
   }
 
@@ -174,7 +193,7 @@ function textFrom(payload: { content?: Array<{ type: string; text?: string }> })
 }
 
 async function callOpenAi(
-  deps: Required<TextProviderDeps>,
+  deps: TextProviderDeps & { env: NodeJS.ProcessEnv; fetchImpl: typeof fetch },
   request: TextCompletionRequest,
 ): Promise<TextCompletionResult> {
   const key = openaiKey(deps.env);
@@ -218,11 +237,11 @@ export async function completeText(
   request: TextCompletionRequest,
 ): Promise<TextCompletionResult> {
   const env = deps.env ?? process.env;
-  const resolved: Required<TextProviderDeps> = {
+  const resolved: TextProviderDeps & { env: NodeJS.ProcessEnv; fetchImpl: typeof fetch } = {
     env,
     fetchImpl: deps.fetchImpl ?? globalThis.fetch,
+    spendGuard: deps.spendGuard,
   };
-
   const providers = textProviders(env);
   if (providers.length === 0) {
     throw new Error('No text provider is configured (set CLAUDE_API / ANTHROPIC_API_KEY or OPENAI_API_KEY)');
