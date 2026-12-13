@@ -178,7 +178,7 @@ Respond with JSON only:
 export const creativeHomerRouter = router({
   /**
    * Interpret a creator's raw story text through the real Homer AI pipeline.
-   * Uses claude-sonnet-4-5 → ProposedStoryState → deterministic reconciler → HomerStoryState.
+   * Uses the configured Claude model (default claude-sonnet-5-5) → ProposedStoryState → deterministic reconciler → HomerStoryState.
    *
    * Optional correctionText is appended as user-owned context before re-interpretation.
    * Fail-closed: any failure returns a creator-friendly error; no partial state is emitted.

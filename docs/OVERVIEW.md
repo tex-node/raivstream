@@ -39,7 +39,7 @@ IDEA ──► STORY ──► SCENES ──► VISUALS ──► VIDEO ──�
 | Step | What happens | Who/what produces it |
 |---|---|---|
 | 1. Spark | User types a raw concept (and optional answers to guided questions). | Story Playground |
-| 2. Story | Narrative engine expands the concept into a **cinematic 3–5 scene story** with `SCENE n` headings, character bible, scene hints. | Claude (`claude-sonnet-4-5`, canary-gated) with OpenAI-compatible + deterministic fallback |
+| 2. Story | Narrative engine expands the concept into a **cinematic 3–5 scene story** with `SCENE n` headings, character bible, scene hints. | Claude (`claude-sonnet-5-5`, canary-gated) with OpenAI-compatible + deterministic fallback |
 | 3. Scenes | Story decomposed into scene cards (title, description, director settings). | `story.generateScenes` |
 | 4. Visual bible (anti-drift) | ProductionManifest adds `master_style` (style lock), `negative_prompt_suffix`, per-character anchors, and a 5–6s `shots[]` grid. | GPT-4o structurer (`STORY_MANIFEST_STRUCTURER_ENABLED`) |
 | 5. Pictures | Per-scene stills generated with the bible locked onto every prompt. | **FLUX2 via fal.ai** (fal-only) |
