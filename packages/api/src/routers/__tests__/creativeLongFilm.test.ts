@@ -74,6 +74,14 @@ describe('creative.production.longFilmPlan', () => {
     await expect(callerFor(fakeDb(PROJECT), 'user_2').longFilmPlan({ projectId: 'p1', targetSeconds: 180 })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
+  it('refuses to start a film whose length it cannot plan', async () => {
+    await expect(callerFor(fakeDb(PROJECT)).startLongFilm({ projectId: 'p1', targetSeconds: 90 })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+
+  it('does not start a film for another user', async () => {
+    await expect(callerFor(fakeDb(PROJECT), 'user_2').startLongFilm({ projectId: 'p1', targetSeconds: 180 })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
   it('is disabled when the preview flag is off', async () => {
     delete process.env.RAIVSTREAM_5_PREVIEW_ENABLED;
     await expect(callerFor(fakeDb(PROJECT)).longFilmPlan({ projectId: 'p1', targetSeconds: 180 })).rejects.toMatchObject({ code: 'FORBIDDEN' });

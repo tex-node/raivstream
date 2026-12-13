@@ -82,6 +82,35 @@ export const creativeProductionRouter = router({
       };
     }),
 
+  /**
+   * Start a long film (10.1 launch, 2026-12-13). Builds the chaptered plan, persists it, and hands the run to the production
+   * queue with the plan's own credit ceiling. The creator pressed Start after the price page, so that is the approval.
+   */
+  startLongFilm: creativeProcedure
+    .input(z.object({ projectId: z.string(), targetSeconds: z.number().int().min(LONG_FILM_MIN_SECONDS - 60).max(LONG_FILM_MAX_SECONDS + 600) }))
+    .mutation(async ({ ctx, input }) => {
+      try {
+        const result = await productionPlanService.startLongFilm(ctx.prisma, {
+          projectId: input.projectId,
+          userId: ctx.user.id,
+          targetSeconds: input.targetSeconds,
+        });
+        return {
+          started: result.started,
+          runId: result.runId,
+          reason: result.reason ?? null,
+          sceneCount: result.film.sceneCount,
+          chapters: result.film.chapters,
+          estimatedCredits: result.film.estimatedCredits,
+          estimatedNaira: result.film.estimatedNaira,
+          creditCeiling: result.film.creditCeiling,
+        };
+      } catch (error) {
+        if (error instanceof TRPCError) throw error;
+        throw toTrpcError(error, 'The long film could not start.');
+      }
+    }),
+
   /** Read the stored plan + preview. */
   getPlan: creativeProcedure
     .input(z.object({ projectId: z.string() }))

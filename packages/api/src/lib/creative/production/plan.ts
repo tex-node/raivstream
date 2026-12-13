@@ -75,6 +75,11 @@ export interface CreativeProductionPlanState {
   /** Source references required by this creative, carried into production so
    *  the generation adapter can resolve the SAME source readiness approved. */
   sourceReferences?: CreativeSourceReference[];
+  /**
+   * Chapter boundaries for a long film (10.1, 2026-12-13). Persisted with the plan so the assembler uses the chapters the
+   * creator was priced against instead of recomputing them from scene durations.
+   */
+  chapters?: Array<{ index: number; sceneIds: string[]; startSeconds: number; endSeconds: number; runtimeSeconds: number }>;
 }
 
 // ─── Structure templates by project type ──────────────────────────────────────

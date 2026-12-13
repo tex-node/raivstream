@@ -14,6 +14,7 @@ import { isCreativePreviewEnabled, isCreativeProductionEnabled } from '../featur
 import { CreativeError } from '../shared/errors';
 import type { CreativeBibleState, CreativeProjectType } from '../shared/types';
 import { buildCreativePlan, type CreativeProductionPlanState, type CreativeSourceReference } from './plan';
+import { buildLongFilmPlan, type LongFilmPlan } from './longFilm';
 import { buildPreview, type PreviewState } from './preview';
 import { adaptPlanToManifest, type AdapterManifest } from './adapter';
 import { buildProductionContext } from './contextAdapter';
@@ -326,7 +327,7 @@ export class ProductionPlanService {
    */
   async produce(
     prisma: PrismaClient,
-    input: { projectId: string; userId: string },
+    input: { projectId: string; userId: string; creditCeiling?: number },
     // The sender is injectable so unit tests need no live pg-boss. The DEFAULT is the real queue: there is no test-only execution
     // path, and no in-process fallback - a missing worker leaves the row queued and health says so (2026-11-17).
     deps: { enqueue?: (job: { projectId: string; runId: string }) => Promise<void> } = {},
@@ -408,7 +409,8 @@ export class ProductionPlanService {
     // No fallback: with no worker running the row stays stage 'queued' and health reports missing-worker - the honest failure the
     // restart test exercises. A fallback here would run the batch in the web tier again, which is the thing the worker removes.
     if (!runId) throw new CreativeError('RUN_CREATE_FAILED', 'The run could not be recorded, so it was not queued.');
-    await prisma.creativeProductionRun.update({ where: { id: runId }, data: { creditCeiling: 1000, stage: 'queued' } });
+    // The ceiling is per plan (10.1): a long film's plan carries its own cap; everything else keeps the historic 1,000.
+    await prisma.creativeProductionRun.update({ where: { id: runId }, data: { creditCeiling: input.creditCeiling ?? 1000, stage: 'queued' } });
 
     if (deps.enqueue) {
       await deps.enqueue({ projectId: project.id, runId });
@@ -427,6 +429,72 @@ export class ProductionPlanService {
     }
 
     return { started: true, runId };
+  }
+
+  /**
+   * Start a long film (10.1 launch, 2026-12-13).
+   *
+   * The price page is the review: the creator has seen running time, chapters, credits and naira, and pressing Start is their
+   * approval — so this persists the long-film plan (chapters included) and moves the project straight to APPROVED instead of
+   * the usual PREVIEW step. That is a deliberate exception, not an oversight: preview/approval exists to gate spend on a plan
+   * the creator has not seen, and here they have seen exactly what they are buying.
+   *
+   * Charging stays where it already is: each scene's image and video are deducted atomically as they are generated, and the
+   * plan's ceiling becomes the run's ceiling, so a chapter cannot spend beyond the price that was shown.
+   */
+  async startLongFilm(
+    prisma: PrismaClient,
+    input: { projectId: string; userId: string; targetSeconds: number },
+    deps: { enqueue?: (job: { projectId: string; runId: string }) => Promise<void> } = {},
+  ): Promise<{ started: boolean; runId: string | null; reason?: string; film: LongFilmPlan }> {
+    if (!isCreativePreviewEnabled()) throw new CreativeError('CREATIVE_DISABLED', 'Raivstream 5.0 preview is not enabled.');
+    const project = await prisma.creativeProject.findFirst({
+      where: { id: input.projectId, userId: input.userId },
+      include: { brief: true, bible: true, productionPlan: true },
+    });
+    if (!project) throw new CreativeError('PROJECT_NOT_FOUND', 'Creative project not found.');
+
+    const brief = {
+      originalIntent: project.brief?.originalIntent ?? '',
+      refinedIntent: project.brief?.refinedIntent ?? undefined,
+      objective: project.brief?.objective ?? undefined,
+      audience: project.brief?.audience ?? undefined,
+      format: project.brief?.format ?? undefined,
+      durationSeconds: project.brief?.durationSeconds ?? undefined,
+      genre: project.brief?.genre ?? undefined,
+      tone: project.brief?.tone ?? undefined,
+      theme: project.brief?.theme ?? undefined,
+      setting: project.brief?.setting ?? undefined,
+    };
+    const bible = project.bible as unknown as CreativeBibleState | null;
+
+    const film = buildLongFilmPlan({
+      projectType: project.projectType,
+      targetSeconds: input.targetSeconds,
+      brief,
+      bible,
+    });
+    if (!film.plan) throw new CreativeError('PLAN_NOT_APPROVED', film.blocked ?? 'The long film could not be planned.');
+
+    const preview = buildPreview(film.plan, bible);
+    if (project.productionPlan) {
+      await prisma.creativeProductionPlan.update({
+        where: { id: project.productionPlan.id },
+        data: { version: film.plan.version, plan: film.plan as never, preview: preview as never },
+      });
+    } else {
+      await prisma.creativeProductionPlan.create({
+        data: { projectId: project.id, version: film.plan.version, plan: film.plan as never, preview: preview as never },
+      });
+    }
+    await prisma.creativeProject.update({ where: { id: project.id }, data: { status: 'APPROVED' as never } });
+
+    const produced = await this.produce(
+      prisma,
+      { projectId: input.projectId, userId: input.userId, creditCeiling: film.creditCeiling },
+      deps,
+    );
+    return { started: produced.started, runId: produced.runId ?? null, reason: produced.reason, film };
   }
 
   /** Scene-level production progress suitable for the UI (no generation-job detail). */

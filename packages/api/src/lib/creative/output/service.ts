@@ -269,7 +269,8 @@ export class OutputService {
         ? await renderChapteredDerivative(
           {
             scenes,
-            chapters: groupIntoChapters(input.plan.scenes),
+            // The plan's persisted chapters are the ones the creator was priced against; recompute only for older plans.
+            chapters: input.plan.chapters ?? groupIntoChapters(input.plan.scenes),
             derivation,
             r2Prefix: `creative/${input.projectId}/outputs/${row.id}`,
             projectId: input.projectId,

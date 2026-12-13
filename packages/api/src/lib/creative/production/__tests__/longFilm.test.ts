@@ -88,6 +88,12 @@ describe('buildLongFilmPlan', () => {
     expect(result.creditCeiling).toBeGreaterThan(result.estimatedCredits);
   });
 
+  it('persists the chapters with the plan so the assembler uses the priced ones', () => {
+    const result = buildLongFilmPlan({ projectType: 'TRANSFORMATION', targetSeconds: 180 });
+    expect(result.plan!.chapters).toEqual(result.chapters);
+    expect(result.plan!.chapters.map((chapter) => chapter.sceneIds).flat()).toEqual(result.plan!.scenes.map((scene) => scene.sceneId));
+  });
+
   it('states the chapter count and the money in the plan notes', () => {
     const result = buildLongFilmPlan({ projectType: 'TRANSFORMATION', targetSeconds: 180 });
     const notes = result.plan!.notes.join(' ');

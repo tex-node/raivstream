@@ -187,6 +187,7 @@ export function buildLongFilmPlan(input: {
     scenes,
     totalRuntimeSeconds: cursor,
     timeline,
+    chapters,
     notes: [
       `Planned as ${chapters.length} chapter${chapters.length === 1 ? '' : 's'} of at most ${CHAPTER_MAX_SECONDS} s, so every assembly stays inside the renderer's wall clock and a failure costs one chapter, not the film.`,
       `Estimated ${credits.toLocaleString()} credits (≈ ₦${credits.toLocaleString()}) at ${CREDITS_PER_SCENE} credits per scene; the run is capped at ${longFilmCreditCeiling(credits).toLocaleString()} credits.`,
