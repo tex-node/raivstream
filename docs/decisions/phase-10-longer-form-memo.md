@@ -110,9 +110,9 @@ for 10 minutes) and produces the chaptered assembler that a realtime path would 
 
 | probe | what it answers | cost | status |
 |---|---|---|---|
-| P1: one 3-minute session with 3 keyframe prompts | does keyframe control hold; real wall time and cost | ~$9 | **BLOCKED** — the plan names no provider and no realtime credentials exist in the environment |
+| P1: one 3-minute session with 3 keyframe prompts | does keyframe control hold; real wall time and cost | ~$9 | **SUSPENDED** (operator, 2026-12-13) — deferred, not failed: the plan names no provider and no realtime credentials exist |
 | P2: assemble 40 chapters into a 10-minute film | does chaptered assembly stay inside the wall cap; output duration delta | local, no provider | **PASSED 2026-12-13** (below) |
-| P3: one session with a prompt change mid-run | does the provider honour live prompts, and what does the transition look like | ~$15 | **BLOCKED** — same dependency as P1 |
+| P3: one session with a prompt change mid-run | does the provider honour live prompts, and what does the transition look like | ~$15 | **SUSPENDED** (operator, 2026-12-13) — same decision as P1 |
 
 **P2 result (measured on the VPS, ffmpeg 6.1.1, real 640×360 H.264 chapters):** 40 chapters × 15 s, expected
 **600.00 s**, measured **600.02 s**, delta **0.023 s** against a tolerance of **1.833 s** (one frame per join plus half a
@@ -120,15 +120,19 @@ second) — **PASS**. The concat itself took **9.2 s** of wall clock for ten min
 10-minute cap is not remotely at risk even at the v1 ceiling; the 40 chapter files were 143.9 MB together. The probe used
 the shipped `buildConcatList` / `buildConcatArgs` helpers, not a copy of them.
 
-P2 therefore retires the assembly question for 10.1's ceiling. P1 and P3 are the only remaining gate on the realtime
-decision, they cost about $24 together, and they need two things this repo does not have: **which provider**, and a key.
+**P1 and P3 are suspended by the operator (2026-12-13), not blocked by a defect.** Nothing on our side is waiting for them:
+they need a realtime provider choice and a key, and spending ~$24 to measure a provider we have not chosen is spend without
+a decision. They stay defined and cheap so a decision can be tested the day it is made — the resume condition is a named
+provider (or a real long-form customer), and the two probes then run in one sitting. Until then the realtime path stays
+**unscheduled**, and the shipped chaptered path on the existing clip provider is what long-form means.
 
 ## 8. Recommendation
 
 1. **Do not** build feature-length on realtime sessions yet.
 2. **Do** build chaptered long films on the existing clip path (10.1): planner length target, chaptered assembly, per-plan
    credit ceiling, money in the pre-flight.
-3. **Do** run P2 as part of 10.1 and P1/P3 only when there is a concrete long-form customer or a named provider offer.
+3. **P2 is done** (passed 2026-12-13). **P1/P3 are suspended** at the operator's direction; they resume when a provider is
+   named or a long-form customer exists, and until then no realtime spend is scheduled.
 4. **Do not** build a live directing surface. Planned checkpoints are the cheaper 80 %.
 5. When the provider decision is made, price at **100 credits/second minimum** and show it in money before generation.
 
