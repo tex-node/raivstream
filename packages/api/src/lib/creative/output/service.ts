@@ -258,7 +258,9 @@ export class OutputService {
         byScene.set(asset.sceneId, entry);
       }
       const scenes: RenderScene[] = input.plan.scenes
-        .map((scene) => ({ sceneId: scene.sceneId, ...(byScene.get(scene.sceneId) ?? {}) }))
+        // The plan's narration becomes the scene's audio (10.1): the renderer's audio path muxes it per scene, so the voice
+        // and the picture stay in sync whichever provider produced them.
+        .map((scene) => ({ sceneId: scene.sceneId, ...(byScene.get(scene.sceneId) ?? {}), ...(scene.narrationUrl ? { audioUrl: scene.narrationUrl } : {}) }))
         .filter((scene) => scene.videoUrl || scene.stillUrl);
 
       const derivation = deriveOutput('PORTRAIT', null, input.plan.totalRuntimeSeconds ?? 30);

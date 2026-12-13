@@ -33,6 +33,8 @@ export interface PlanScene {
   timeOfDay?: string;
   characters: string[];
   narration?: string;
+  /** Synthesized narration (10.1): set by the narration pass, read by the assembler as the scene's audio. */
+  narrationUrl?: string;
   /** Project-wide creative direction applied by the Director (e.g. slogan, tone). */
   creativeDirection?: string;
   /** Per-scene camera/motion instruction for the video generation step. */

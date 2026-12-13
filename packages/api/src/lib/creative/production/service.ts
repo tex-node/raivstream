@@ -15,6 +15,8 @@ import { CreativeError } from '../shared/errors';
 import type { CreativeBibleState, CreativeProjectType } from '../shared/types';
 import { buildCreativePlan, type CreativeProductionPlanState, type CreativeSourceReference } from './plan';
 import { buildLongFilmPlan, type LongFilmPlan } from './longFilm';
+import { applyNarrationUrls, scenesNeedingNarration, synthesizeSpeech } from '../audio/tts';
+import { uploadBufferToR2 } from '../../r2';
 import { buildPreview, type PreviewState } from './preview';
 import { adaptPlanToManifest, type AdapterManifest } from './adapter';
 import { buildProductionContext } from './contextAdapter';
@@ -495,6 +497,53 @@ export class ProductionPlanService {
       deps,
     );
     return { started: produced.started, runId: produced.runId ?? null, reason: produced.reason, film };
+  }
+
+  /**
+   * Narrate a long film (10.1 narration, 2026-12-13).
+   *
+   * The planner writes a `narration` paragraph per scene and the assembler already muxes a per-scene `audioUrl`; this fills
+   * the gap between them. Idempotent by design: a scene that already has a `narrationUrl` is skipped, so a second call costs
+   * nothing and a retry after a partial failure only voices the scenes that are missing.
+   *
+   * Scene by scene, not one long track: the assembler fits each clip to its own narration, so a single film-length track
+   * would drift away from the picture.
+   */
+  async narrateLongFilm(
+    prisma: PrismaClient,
+    input: { projectId: string; userId: string },
+    deps: { synthesize?: typeof synthesizeSpeech; upload?: (buffer: Buffer, key: string, contentType: string) => Promise<string | null> } = {},
+  ): Promise<{ narrated: number; skipped: number; urls: Record<string, string> }> {
+    const project = await prisma.creativeProject.findFirst({
+      where: { id: input.projectId, userId: input.userId },
+      include: { productionPlan: true },
+    });
+    if (!project) throw new CreativeError('PROJECT_NOT_FOUND', 'Creative project not found.');
+    const row = project.productionPlan as unknown as { id: string; version: number; plan: CreativeProductionPlanState; preview: unknown } | null;
+    if (!row) throw new CreativeError('PLAN_NOT_APPROVED', 'Plan the film before narrating it.');
+
+    const plan = row.plan;
+    const pending = scenesNeedingNarration(plan);
+    const skipped = plan.scenes.length - pending.length;
+    if (pending.length === 0) return { narrated: 0, skipped, urls: {} };
+
+    const doSynthesize = deps.synthesize ?? synthesizeSpeech;
+    const doUpload = deps.upload ?? uploadBufferToR2;
+    const urls: Record<string, string> = {};
+    for (const sceneId of pending) {
+      const scene = plan.scenes.find((entry) => entry.sceneId === sceneId);
+      const speech = await doSynthesize({ text: scene?.narration ?? '' });
+      const uploaded = await doUpload(speech.audio, `creative/${input.projectId}/narration/${sceneId}.mp3`, speech.contentType);
+      if (!uploaded) throw new Error(`Narration for ${sceneId} could not be stored.`);
+      urls[sceneId] = uploaded;
+    }
+
+    const narratedPlan = applyNarrationUrls(plan, urls);
+    await prisma.creativeProductionPlan.update({
+      where: { id: row.id },
+      data: { plan: narratedPlan as never },
+    });
+    return { narrated: pending.length, skipped, urls };
   }
 
   /** Scene-level production progress suitable for the UI (no generation-job detail). */
