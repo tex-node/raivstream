@@ -108,13 +108,20 @@ for 10 minutes) and produces the chaptered assembler that a realtime path would 
 
 ## 7. What must be measured before the realtime path is scheduled
 
-| probe | what it answers | cost |
-|---|---|---|
-| P1: one 3-minute session with 3 keyframe prompts | does keyframe control hold; real wall time and cost | ~$9 |
-| P2: assemble 40 chapters into a 10-minute film | does chaptered assembly stay inside the wall cap; output duration delta | local, no provider |
-| P3: one session with a prompt change mid-run | does the provider honour live prompts, and what does the transition look like | ~$15 |
+| probe | what it answers | cost | status |
+|---|---|---|---|
+| P1: one 3-minute session with 3 keyframe prompts | does keyframe control hold; real wall time and cost | ~$9 | **BLOCKED** — the plan names no provider and no realtime credentials exist in the environment |
+| P2: assemble 40 chapters into a 10-minute film | does chaptered assembly stay inside the wall cap; output duration delta | local, no provider | **PASSED 2026-12-13** (below) |
+| P3: one session with a prompt change mid-run | does the provider honour live prompts, and what does the transition look like | ~$15 | **BLOCKED** — same dependency as P1 |
 
-P2 is free and should be done with 10.1. P1 and P3 gate the provider decision and cost about $24 together.
+**P2 result (measured on the VPS, ffmpeg 6.1.1, real 640×360 H.264 chapters):** 40 chapters × 15 s, expected
+**600.00 s**, measured **600.02 s**, delta **0.023 s** against a tolerance of **1.833 s** (one frame per join plus half a
+second) — **PASS**. The concat itself took **9.2 s** of wall clock for ten minutes of footage, so the assembler's
+10-minute cap is not remotely at risk even at the v1 ceiling; the 40 chapter files were 143.9 MB together. The probe used
+the shipped `buildConcatList` / `buildConcatArgs` helpers, not a copy of them.
+
+P2 therefore retires the assembly question for 10.1's ceiling. P1 and P3 are the only remaining gate on the realtime
+decision, they cost about $24 together, and they need two things this repo does not have: **which provider**, and a key.
 
 ## 8. Recommendation
 
