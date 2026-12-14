@@ -277,8 +277,24 @@ export class OutputService {
             r2Prefix: `creative/${input.projectId}/outputs/${row.id}`,
             projectId: input.projectId,
             creatorHandle,
+            // Resume: chapters rendered by an earlier attempt are reused, so a 30-minute film that failed at chapter 14
+            // starts at chapter 14 instead of re-rendering (and re-buying) thirteen chapters.
+            existingChapterUrls: input.plan.chapterFilmUrls ?? {},
+            backgroundMusicUrl: input.plan.scoreUrl,
           },
-          {},
+          {
+            // Persist each finished chapter into the plan as it lands. The plan row is the only durable place the assembler
+            // can write before the output row exists, and it is what the next attempt reads.
+            onChapterRendered: async (index, assetUrl) => {
+              const chapterFilmUrls = { ...(input.plan.chapterFilmUrls ?? {}), [String(index)]: assetUrl };
+              input.plan.chapterFilmUrls = chapterFilmUrls;
+              await prisma.creativeProductionPlan
+                .updateMany({ where: { projectId: input.projectId }, data: { plan: { ...input.plan, chapterFilmUrls } as never } })
+                .catch((error: unknown) => {
+                  console.warn(`[assembly] could not persist chapter ${index}: ${String((error as Error)?.message ?? error).slice(0, 120)}`);
+                });
+            },
+          },
           deps,
         )
         : await renderOutputDerivative(

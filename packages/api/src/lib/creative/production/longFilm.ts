@@ -14,7 +14,7 @@
  *     must stay far below the film's length — 90 s of footage per chapter leaves a wide margin;
  *   - a scene costs 280 credits (80 image + 200 video), measured on a real four-scene film.
  *
- * The v1 ceiling is **10 minutes**: beyond that the per-chapter model needs a queue, resume and per-chapter charging, which
+ * The ceiling is **30 minutes**, rendered in batches of chapters with each finished chapter persisted so a failure resumes;
  * is a build of its own. Refusing the length is more honest than producing a plan that cannot be assembled.
  */
 import { buildCreativePlan, type PlanScene, type PlanTimelineEntry, type CreativeProductionPlanState } from './plan';
@@ -23,8 +23,8 @@ import type { CreativeBriefState, CreativeBibleState, CreativeProjectType } from
 
 /** Below this the standard four-scene plan is the right answer; a "long film" of 90 s is just a film. */
 export const LONG_FILM_MIN_SECONDS = 120;
-/** Chaptered v1 ceiling (10 minutes). Beyond this needs queueing, resume and per-chapter charging. */
-export const LONG_FILM_MAX_SECONDS = 600;
+/** Chaptered ceiling (30 minutes, 2026-12-14): batches of chapters, each finished chapter persisted for resume. */
+export const LONG_FILM_MAX_SECONDS = 1800;
 /** Seconds of footage per chapter — well inside the assembler's 10-minute wall clock, with room for retries. */
 export const CHAPTER_MAX_SECONDS = 90;
 /** Measured on a real four-scene film: 80 credits image + 200 credits video per scene. */
@@ -147,7 +147,7 @@ export function buildLongFilmPlan(input: {
   if (targetSeconds > LONG_FILM_MAX_SECONDS) {
     return {
       ...empty,
-      blocked: `Chaptered production supports up to ${LONG_FILM_MAX_SECONDS / 60} minutes today; beyond that needs queueing and per-chapter charging.`,
+      blocked: `Chaptered production supports up to ${LONG_FILM_MAX_SECONDS / 60} minutes; longer films need a different structure.`,
     };
   }
 

@@ -15,8 +15,9 @@ import { CreativeError } from '../shared/errors';
 import type { CreativeBibleState, CreativeProjectType } from '../shared/types';
 import { buildCreativePlan, type CreativeProductionPlanState, type CreativeSourceReference } from './plan';
 import { buildLongFilmPlan, type LongFilmPlan } from './longFilm';
-import { CREATIVE_NARRATION_FEATURE_KEY, deductCredits, refundCredits, resolveFeatureCreditRate } from '../../credits';
+import { CREATIVE_NARRATION_FEATURE_KEY, STORY_AUDIO_GENERATION_FEATURE_KEY, deductCredits, refundCredits, resolveFeatureCreditRate } from '../../credits';
 import { creditKeys } from '../../credits/idempotencyKeys';
+import { generateMusic, geminiApiKey, isLyriaMusicEnabled } from '../../generators/lyriaMusic';
 import { applyNarrationUrls, scenesNeedingNarration, synthesizeSpeech } from '../audio/tts';
 import { uploadBufferToR2 } from '../../r2';
 import { buildPreview, type PreviewState } from './preview';
@@ -594,6 +595,83 @@ export class ProductionPlanService {
     }
 
     return { narrated: pending.length, skipped, urls, chargedCredits };
+  }
+
+  /**
+   * Score a long film (2026-12-14).
+   *
+   * One instrumental track for the whole film, generated once, stored once and muxed once by the assembler. Not per scene:
+   * a score is a single piece of music, and restarting it every ninety seconds is the sound of a bug.
+   *
+   * Gated like every other paid provider action — enabled flag, key, and a configured rate — and refunded if generation or
+   * storage fails. Idempotent: a film that already has a score returns it without charging again.
+   */
+  async scoreLongFilm(
+    prisma: PrismaClient,
+    input: { projectId: string; userId: string },
+    deps: {
+      generate?: (input: { prompt: string }) => Promise<{ audio: Buffer; mimeType: string }>;
+      upload?: (buffer: Buffer, key: string, contentType: string) => Promise<string | null>;
+      rate?: { configured: boolean; cost: number };
+      charge?: () => Promise<number>;
+      refund?: (amount: number) => Promise<void>;
+    } = {},
+  ): Promise<{ scoreUrl: string | null; chargedCredits: number; skipped: boolean }> {
+    const project = await prisma.creativeProject.findFirst({
+      where: { id: input.projectId, userId: input.userId },
+      include: { productionPlan: true },
+    });
+    if (!project) throw new CreativeError('PROJECT_NOT_FOUND', 'Creative project not found.');
+    const row = project.productionPlan as unknown as { id: string; plan: CreativeProductionPlanState } | null;
+    if (!row) throw new CreativeError('PLAN_NOT_APPROVED', 'Plan the film before scoring it.');
+    if (row.plan.scoreUrl) return { scoreUrl: row.plan.scoreUrl, chargedCredits: 0, skipped: true };
+
+    if (!isLyriaMusicEnabled() || !geminiApiKey()) {
+      throw new CreativeError('CREATIVE_DISABLED', 'Music generation is not enabled on this server (LYRIA_MUSIC_ENABLED + GEMINI_API_KEY).');
+    }
+
+    const rate = deps.rate ?? (await resolveFeatureCreditRate(prisma, STORY_AUDIO_GENERATION_FEATURE_KEY));
+    if (!rate.configured) {
+      throw new CreativeError('RATE_MISSING', 'Music has no active credit rate (story:audio_generation). Configure it before scoring.');
+    }
+    const charge = deps.charge ?? (() => deductCredits(
+      prisma,
+      input.userId,
+      STORY_AUDIO_GENERATION_FEATURE_KEY,
+      input.projectId,
+      `Long-film score — ${input.projectId}`,
+      creditKeys.music.charge(STORY_AUDIO_GENERATION_FEATURE_KEY, input.projectId),
+    ));
+    const refund = deps.refund ?? ((amount: number) => refundCredits(
+      prisma,
+      input.userId,
+      amount,
+      STORY_AUDIO_GENERATION_FEATURE_KEY,
+      input.projectId,
+      `Long-film score refund — ${input.projectId}`,
+      creditKeys.music.refund(STORY_AUDIO_GENERATION_FEATURE_KEY, input.projectId),
+    ));
+
+    const chargedCredits = await charge();
+    try {
+      const generate = deps.generate ?? ((request: { prompt: string }) => generateMusic({ prompt: request.prompt }));
+      const upload = deps.upload ?? uploadBufferToR2;
+      const generated = await generate({
+        prompt: 'Warm cinematic instrumental film score, gentle strings and piano, emotional, no vocals, no drums',
+      });
+      const scoreUrl = await upload(generated.audio, `creative/${input.projectId}/score.mp3`, generated.mimeType || 'audio/mpeg');
+      if (!scoreUrl) throw new Error('The score could not be stored.');
+      await prisma.creativeProductionPlan.updateMany({
+        where: { projectId: input.projectId },
+        data: { plan: { ...row.plan, scoreUrl } as never },
+      });
+      return { scoreUrl, chargedCredits, skipped: false };
+    } catch (error) {
+      await refund(chargedCredits).catch((refundError: unknown) => {
+        console.warn(`[score] refund failed: ${String((refundError as Error)?.message ?? refundError).slice(0, 120)}`);
+      });
+      throw error;
+    }
   }
 
   /** Scene-level production progress suitable for the UI (no generation-job detail). */

@@ -20,9 +20,10 @@ export default function LongFilmPage() {
   const [minutes, setMinutes] = useState('3');
 
   const targetSeconds = Math.round(Number(minutes) * 60);
-  const validLength = Number.isFinite(targetSeconds) && targetSeconds >= 120 && targetSeconds <= 600;
+  const validLength = Number.isFinite(targetSeconds) && targetSeconds >= 120 && targetSeconds <= 1800;
   const start = trpc.creative.production.startLongFilm.useMutation();
   const narrate = trpc.creative.production.narrateLongFilm.useMutation();
+  const score = trpc.creative.production.scoreLongFilm.useMutation();
   const [confirming, setConfirming] = useState(false);
   const plan = trpc.creative.production.longFilmPlan.useQuery(
     { projectId, targetSeconds },
@@ -52,7 +53,7 @@ export default function LongFilmPage() {
           </select>
         </label>
         <label className="grid gap-1">
-          <span className="text-xs font-black uppercase text-[var(--noc-t4)]">Length (minutes, 2–10)</span>
+          <span className="text-xs font-black uppercase text-[var(--noc-t4)]">Length (minutes, 2–30)</span>
           <input
             value={minutes}
             onChange={(event) => setMinutes(event.target.value)}
@@ -62,7 +63,7 @@ export default function LongFilmPage() {
         </label>
       </section>
 
-      {!validLength && <p className="mt-3 rounded-xl bg-amber-500/10 p-3 text-sm font-bold text-amber-300">A long film runs from 2 to 10 minutes.</p>}
+      {!validLength && <p className="mt-3 rounded-xl bg-amber-500/10 p-3 text-sm font-bold text-amber-300">A long film runs from 2 to 30 minutes.</p>}
       {plan.isLoading && <p className="mt-6 font-semibold text-[var(--noc-t3)]">Planning…</p>}
       {plan.error && <p className="mt-6 rounded-xl bg-red-500/10 p-3 text-sm font-bold text-red-400">{plan.error.message}</p>}
 
@@ -126,6 +127,19 @@ export default function LongFilmPage() {
                   Narrated {narrate.data.narrated} scene{narrate.data.narrated === 1 ? '' : 's'} · {narrate.data.chargedCredits.toLocaleString()} credits
                 </p>
               )}
+              <button
+                onClick={() => score.mutate({ projectId })}
+                disabled={!projectId || score.isPending}
+                className="rounded-xl border border-[var(--noc-hairline)] px-4 py-3 text-sm font-black disabled:opacity-40"
+              >
+                {score.isPending ? 'Scoring the film…' : 'Add music'}
+              </button>
+              {score.data && (
+                <p className="text-sm font-bold text-[var(--noc-t3)]">
+                  {score.data.skipped ? 'Score already in place' : `Score added · ${score.data.chargedCredits.toLocaleString()} credits`}
+                </p>
+              )}
+              {score.error && <p className="text-sm font-bold text-red-400">{score.error.message}</p>}
             </div>
 
             {confirming && !start.data && (
