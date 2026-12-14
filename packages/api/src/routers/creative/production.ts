@@ -11,7 +11,11 @@ import { timedCreative } from '../../lib/creative/observability/metrics';
 
 function toTrpcError(error: unknown, fallback: string): TRPCError {
   if (error instanceof CreativeError) {
-    const code = error.code === 'PROJECT_NOT_FOUND' ? 'NOT_FOUND' : error.code === 'CREATIVE_DISABLED' ? 'FORBIDDEN' : error.code === 'PLAN_NOT_APPROVED' ? 'BAD_REQUEST' : 'BAD_REQUEST';
+    const code =
+      error.code === 'PROJECT_NOT_FOUND' ? 'NOT_FOUND'
+      : error.code === 'CREATIVE_DISABLED' ? 'FORBIDDEN'
+      : error.code === 'RATE_MISSING' ? 'PRECONDITION_FAILED'
+      : 'BAD_REQUEST';
     return new TRPCError({ code, message: error.message });
   }
   return new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: fallback });

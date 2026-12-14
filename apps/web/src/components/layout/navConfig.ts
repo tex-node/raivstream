@@ -45,6 +45,7 @@ export function destinationsFor({ signedIn, username, isR16, canAdmin }: NavAudi
         links: [
           { href: '/story-playground', label: 'My stories' },
           { href: '/story-playground/new?type=story', label: 'New story' },
+          { href: '/academy/kids', label: 'My assignments', hint: 'Work your teacher set' },
         ],
       },
     ];

@@ -15,6 +15,8 @@ import { CreativeError } from '../shared/errors';
 import type { CreativeBibleState, CreativeProjectType } from '../shared/types';
 import { buildCreativePlan, type CreativeProductionPlanState, type CreativeSourceReference } from './plan';
 import { buildLongFilmPlan, type LongFilmPlan } from './longFilm';
+import { CREATIVE_NARRATION_FEATURE_KEY, deductCredits, refundCredits, resolveFeatureCreditRate } from '../../credits';
+import { creditKeys } from '../../credits/idempotencyKeys';
 import { applyNarrationUrls, scenesNeedingNarration, synthesizeSpeech } from '../audio/tts';
 import { uploadBufferToR2 } from '../../r2';
 import { buildPreview, type PreviewState } from './preview';
@@ -512,8 +514,14 @@ export class ProductionPlanService {
   async narrateLongFilm(
     prisma: PrismaClient,
     input: { projectId: string; userId: string },
-    deps: { synthesize?: typeof synthesizeSpeech; upload?: (buffer: Buffer, key: string, contentType: string) => Promise<string | null> } = {},
-  ): Promise<{ narrated: number; skipped: number; urls: Record<string, string> }> {
+    deps: {
+      synthesize?: typeof synthesizeSpeech;
+      upload?: (buffer: Buffer, key: string, contentType: string) => Promise<string | null>;
+      rate?: { configured: boolean; cost: number };
+      charge?: (sceneId: string) => Promise<number>;
+      refund?: (sceneId: string, amount: number) => Promise<void>;
+    } = {},
+  ): Promise<{ narrated: number; skipped: number; urls: Record<string, string>; chargedCredits: number }> {
     const project = await prisma.creativeProject.findFirst({
       where: { id: input.projectId, userId: input.userId },
       include: { productionPlan: true },
@@ -525,25 +533,67 @@ export class ProductionPlanService {
     const plan = row.plan;
     const pending = scenesNeedingNarration(plan);
     const skipped = plan.scenes.length - pending.length;
-    if (pending.length === 0) return { narrated: 0, skipped, urls: {} };
+    if (pending.length === 0) return { narrated: 0, skipped, urls: {}, chargedCredits: 0 };
+
+    // Narration is charged per scene, like every other creative asset, and refunded when a scene cannot be voiced. A missing
+    // rate fails closed: free narration was a launch giveaway, not a price, and silently continuing would make the guard
+    // invisible to whoever sets the rates.
+    const rate = deps.rate ?? (await resolveFeatureCreditRate(prisma, CREATIVE_NARRATION_FEATURE_KEY));
+    if (!rate.configured) {
+      throw new CreativeError('RATE_MISSING', 'Narration has no active credit rate (creative:narration). Configure it before narrating.');
+    }
+    const charge =
+      deps.charge ??
+      ((sceneId: string) =>
+        deductCredits(
+          prisma,
+          input.userId,
+          CREATIVE_NARRATION_FEATURE_KEY,
+          sceneId,
+          `Long-film narration — ${sceneId}`,
+          creditKeys.narration.charge(CREATIVE_NARRATION_FEATURE_KEY, sceneId),
+        ));
+    const refund =
+      deps.refund ??
+      ((sceneId: string, amount: number) =>
+        refundCredits(
+          prisma,
+          input.userId,
+          amount,
+          CREATIVE_NARRATION_FEATURE_KEY,
+          sceneId,
+          `Long-film narration refund — ${sceneId}`,
+          creditKeys.narration.refund(CREATIVE_NARRATION_FEATURE_KEY, sceneId),
+        ));
 
     const doSynthesize = deps.synthesize ?? synthesizeSpeech;
     const doUpload = deps.upload ?? uploadBufferToR2;
     const urls: Record<string, string> = {};
+    let chargedCredits = 0;
     for (const sceneId of pending) {
       const scene = plan.scenes.find((entry) => entry.sceneId === sceneId);
-      const speech = await doSynthesize({ text: scene?.narration ?? '' });
-      const uploaded = await doUpload(speech.audio, `creative/${input.projectId}/narration/${sceneId}.mp3`, speech.contentType);
-      if (!uploaded) throw new Error(`Narration for ${sceneId} could not be stored.`);
-      urls[sceneId] = uploaded;
+      const amount = await charge(sceneId);
+      chargedCredits += amount;
+      try {
+        const speech = await doSynthesize({ text: scene?.narration ?? '' });
+        const uploaded = await doUpload(speech.audio, `creative/${input.projectId}/narration/${sceneId}.mp3`, speech.contentType);
+        if (!uploaded) throw new Error(`Narration for ${sceneId} could not be stored.`);
+        urls[sceneId] = uploaded;
+      } catch (error) {
+        await refund(sceneId, amount).catch((refundError: unknown) => {
+          console.warn(`[narration] refund failed for ${sceneId}: ${String((refundError as Error)?.message ?? refundError).slice(0, 120)}`);
+        });
+        throw error;
+      }
+      // Persist per scene: a failure at scene 6 must not lose scenes 1–5 (already paid for), and a retry then voices only
+      // what is missing instead of buying the film twice.
+      await prisma.creativeProductionPlan.update({
+        where: { id: row.id },
+        data: { plan: applyNarrationUrls(plan, urls) as never },
+      });
     }
 
-    const narratedPlan = applyNarrationUrls(plan, urls);
-    await prisma.creativeProductionPlan.update({
-      where: { id: row.id },
-      data: { plan: narratedPlan as never },
-    });
-    return { narrated: pending.length, skipped, urls };
+    return { narrated: pending.length, skipped, urls, chargedCredits };
   }
 
   /** Scene-level production progress suitable for the UI (no generation-job detail). */

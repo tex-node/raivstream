@@ -295,6 +295,12 @@ async function main() {
     },
     // ── Creative 5.0 audio pipeline (Phase 6C) ─────────────────────────────
     {
+      featureKey:     'creative:narration',
+      creditsPerUnit: 20,
+      unitLabel:      'scene',
+      description:    'Long-film narration (TTS) per scene \u2014 \u20a620/scene',
+    },
+    {
       featureKey:     'story:audio_generation',
       creditsPerUnit: 100,
       unitLabel:      'track',

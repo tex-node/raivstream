@@ -89,7 +89,9 @@ export default function LongFilmPage() {
               <li key={chapter.index} className="rounded-xl bg-[var(--noc-card)] px-4 py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="font-black">Chapter {chapter.index + 1}</p>
-                  <p className="text-sm font-bold text-[var(--noc-t3)]">{chapter.sceneIds.length} scenes · {Math.round(chapter.runtimeSeconds)}s</p>
+                  <p className="text-sm font-bold text-[var(--noc-t3)]">
+                    {chapter.sceneIds.length} scenes · {Math.round(chapter.runtimeSeconds)}s · ₦{Math.round((plan.data.estimatedNaira / plan.data.sceneCount) * chapter.sceneIds.length).toLocaleString()}
+                  </p>
                 </div>
                 <p className="mt-1 text-xs font-bold text-[var(--noc-t4)]">{chapter.sceneIds.join(' · ')}</p>
               </li>
@@ -103,9 +105,50 @@ export default function LongFilmPage() {
             </ul>
           </div>
 
-          <p className="text-sm font-semibold text-[var(--noc-t4)]">
-            This is an estimate, not a run. Chaptered production is enabled for plans over eight scenes; starting a long film from here is the next step.
-          </p>
+          <div className="grid gap-3 rounded-xl bg-[var(--noc-card)] p-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                onClick={() => setConfirming(true)}
+                disabled={!projectId || start.isPending || Boolean(start.data)}
+                className="rounded-xl bg-[var(--noc-blue)] px-5 py-3 font-black text-white disabled:opacity-40"
+              >
+                {start.isPending ? 'Starting…' : start.data ? 'Production started' : 'Start production'}
+              </button>
+              <button
+                onClick={() => narrate.mutate({ projectId })}
+                disabled={!projectId || narrate.isPending}
+                className="rounded-xl border border-[var(--noc-hairline)] px-4 py-3 text-sm font-black disabled:opacity-40"
+              >
+                {narrate.isPending ? 'Voicing the narration…' : 'Add narration'}
+              </button>
+              {narrate.data && (
+                <p className="text-sm font-bold text-[var(--noc-t3)]">
+                  Narrated {narrate.data.narrated} scene{narrate.data.narrated === 1 ? '' : 's'} · {narrate.data.chargedCredits.toLocaleString()} credits
+                </p>
+              )}
+            </div>
+
+            {confirming && !start.data && (
+              <div className="rounded-xl bg-amber-500/10 p-3">
+                <p className="text-sm font-bold text-amber-300">
+                  Start a {Math.round(targetSeconds / 60)}-minute film for about ₦{plan.data.estimatedNaira.toLocaleString()}? Scenes are charged as they generate, and the run is capped at {plan.data.creditCeiling.toLocaleString()} credits.
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button onClick={() => start.mutate({ projectId, targetSeconds })} disabled={start.isPending} className="rounded-lg bg-amber-400 px-3 py-1 text-xs font-black text-[#172033] disabled:opacity-50">Start production</button>
+                  <button onClick={() => setConfirming(false)} className="rounded-lg border border-[var(--noc-hairline)] px-3 py-1 text-xs font-black text-[var(--noc-t2)]">Cancel</button>
+                </div>
+              </div>
+            )}
+
+            {start.data && (
+              <p className="text-sm font-bold text-emerald-300">
+                {start.data.started ? 'Queued' : 'Already running'} · {start.data.sceneCount} scenes in {start.data.chapters.length} chapters · ₦{start.data.estimatedNaira.toLocaleString()} · ceiling {start.data.creditCeiling.toLocaleString()} credits. Watch it on the project page.
+              </p>
+            )}
+            {start.error && <p className="text-sm font-bold text-red-400">{start.error.message}</p>}
+            {narrate.error && <p className="text-sm font-bold text-red-400">{narrate.error.message}</p>}
+          </div>
+
         </section>
       )}
 

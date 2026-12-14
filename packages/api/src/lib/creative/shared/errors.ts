@@ -24,7 +24,9 @@ export type CreativeErrorCode =
   | 'PLAN_NOT_APPROVED'
   | 'CONTENT_REJECTED'
   | 'MISSING_SOURCE'
-  | 'UNSUPPORTED_SOURCE_OPERATION';
+  | 'UNSUPPORTED_SOURCE_OPERATION'
+  // A paid provider action whose FeatureCreditRate is missing or inactive: fail closed rather than run it free (2026-12-14).
+  | 'RATE_MISSING';
 
 export class CreativeError extends Error {
   readonly code: CreativeErrorCode;
