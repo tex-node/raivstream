@@ -29,10 +29,19 @@ describe('buildLongFilmPlan', () => {
     expect(result.blocked).toMatch(/starts at 2 minutes/);
   });
 
-  it('refuses a target beyond what chaptered v1 can assemble', () => {
+  it('refuses a target beyond the 30-minute ceiling', () => {
     const result = buildLongFilmPlan({ projectType: 'TRANSFORMATION', targetSeconds: LONG_FILM_MAX_SECONDS + 300 });
     expect(result.plan).toBeNull();
-    expect(result.blocked).toMatch(/up to 10 minutes/);
+    expect(result.blocked).toMatch(/up to 30 minutes/);
+  });
+
+  it('plans a 30-minute film in chapters', () => {
+    const result = buildLongFilmPlan({ projectType: 'TRANSFORMATION', targetSeconds: LONG_FILM_MAX_SECONDS });
+    expect(result.blocked).toBeNull();
+    expect(result.plan).not.toBeNull();
+    expect(result.chapters.length).toBeGreaterThan(10);
+    expect(result.chapters.every((chapter) => chapter.runtimeSeconds <= 90)).toBe(true);
+    expect(result.totalRuntimeSeconds).toBeGreaterThanOrEqual(LONG_FILM_MAX_SECONDS - 20);
   });
 
   it('plans enough scenes to reach the target, within one scene of it', () => {

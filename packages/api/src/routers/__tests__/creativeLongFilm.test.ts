@@ -63,10 +63,10 @@ describe('creative.production.longFilmPlan', () => {
     });
   });
 
-  it('refuses a target beyond chaptered v1', async () => {
-    await expect(callerFor(fakeDb(PROJECT)).longFilmPlan({ projectId: 'p1', targetSeconds: 1200 })).rejects.toMatchObject({
+  it('refuses a target beyond the 30-minute ceiling', async () => {
+    await expect(callerFor(fakeDb(PROJECT)).longFilmPlan({ projectId: 'p1', targetSeconds: 1860 })).rejects.toMatchObject({
       code: 'BAD_REQUEST',
-      message: expect.stringMatching(/up to 10 minutes/),
+      message: expect.stringMatching(/up to 30 minutes/),
     });
   });
 

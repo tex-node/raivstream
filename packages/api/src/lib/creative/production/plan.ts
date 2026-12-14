@@ -82,6 +82,13 @@ export interface CreativeProductionPlanState {
    * creator was priced against instead of recomputing them from scene durations.
    */
   chapters?: Array<{ index: number; sceneIds: string[]; startSeconds: number; endSeconds: number; runtimeSeconds: number }>;
+  /**
+   * Chapter films already rendered, keyed by chapter index + 1. Written as each chapter completes so a failed assembly
+   * resumes instead of re-rendering (and never re-paying for) chapters that are already done.
+   */
+  chapterFilmUrls?: Record<string, string>;
+  /** Background score for the film, if one has been generated. Muxed under narration at assembly. */
+  scoreUrl?: string;
 }
 
 // ─── Structure templates by project type ──────────────────────────────────────

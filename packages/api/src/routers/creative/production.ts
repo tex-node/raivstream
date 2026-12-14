@@ -130,6 +130,20 @@ export const creativeProductionRouter = router({
       }
     }),
 
+  /**
+   * Score a long film (2026-12-14): one instrumental track, charged once, muxed under the film at assembly.
+   */
+  scoreLongFilm: creativeProcedure
+    .input(z.object({ projectId: z.string() }))
+    .mutation(async ({ ctx, input }) => {
+      try {
+        return await productionPlanService.scoreLongFilm(ctx.prisma, { projectId: input.projectId, userId: ctx.user.id });
+      } catch (error) {
+        if (error instanceof TRPCError) throw error;
+        throw toTrpcError(error, 'The score could not be generated.');
+      }
+    }),
+
   /** Read the stored plan + preview. */
   getPlan: creativeProcedure
     .input(z.object({ projectId: z.string() }))
