@@ -67,6 +67,7 @@ export async function resolveMovieRenderCreditRate(
 export const STORY_SPEECH_GENERATION_FEATURE_KEY = 'story:speech_generation';
 export const STORY_AUDIO_GENERATION_FEATURE_KEY = 'story:audio_generation';
 export const STORY_BACKGROUND_MUSIC_FEATURE_KEY = 'story:background_music';
+export const CREATIVE_NARRATION_FEATURE_KEY = 'creative:narration';
 
 export type FeatureCreditRateResult =
   | { configured: true;  cost: number; errorCode: null }

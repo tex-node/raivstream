@@ -720,8 +720,16 @@ export const academyRouter = router({
     .query(async ({ ctx, input }) => {
       const { assignment } = await getAssignmentWithAccess(ctx, input.assignmentId);
       if (input.projectId) {
-        const project = await (ctx.prisma as any).storyProject.findFirst({ where: { id: input.projectId, userId: ctx.user.id }, select: { id: true } });
+        const project = await (ctx.prisma as any).storyProject.findFirst({ where: { id: input.projectId, userId: ctx.user.id }, select: { id: true, audienceMode: true } });
         if (!project) throw new TRPCError({ code: 'FORBIDDEN', message: 'Academy assignment can only be attached to your own project.' });
+        // The R16 tie-in (2026-12-14): a child handing work in from the kids product hands in a kids story. A GENERAL project
+        // attached from the R16 surface would otherwise let an unfiltered story into a classroom unseen.
+        if (ctx.isR16 && project.audienceMode !== 'KIDS') {
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message: 'In R16, hand in a story you made in R16 (kids stories only).',
+          });
+        }
       }
       await trackAcademy(ctx, 'academy_workspace_opened', { classId: assignment.classId, assignmentId: assignment.id, projectId: input.projectId });
       return {
@@ -734,6 +742,54 @@ export const academyRouter = router({
       };
     }),
 
+  /**
+   * The student's own work list (2026-12-14), added for the R16 tie-in: a child in the kids product needs their assignments
+   * without the staff roster, the review queue, or any class-management surface. Staff get an empty list rather than an error,
+   * because the same page is reachable by anyone signed in.
+   */
+  myAssignments: protectedProcedure.query(async ({ ctx }) => {
+    const memberships = await (ctx.prisma as any).academyClassMembership.findMany({
+      where: { userId: ctx.user.id, status: 'ACTIVE', role: 'STUDENT' },
+      select: { classId: true },
+    });
+    const classIds = memberships.map((membership: { classId: string }) => membership.classId);
+    if (classIds.length === 0) return { assignments: [] };
+
+    const assignments = await (ctx.prisma as any).academyAssignment.findMany({
+      where: { classId: { in: classIds }, status: { in: ['PUBLISHED', 'CLOSED'] } },
+      orderBy: [{ dueAt: 'asc' }, { createdAt: 'asc' }],
+      select: {
+        id: true,
+        classId: true,
+        title: true,
+        brief: true,
+        instructions: true,
+        dueAt: true,
+        status: true,
+        maximumScore: true,
+        allowResubmission: true,
+        class: { select: { id: true, name: true } },
+      },
+    });
+    const submissions = await (ctx.prisma as any).academySubmission.findMany({
+      where: { assignmentId: { in: assignments.map((assignment: { id: string }) => assignment.id) }, studentId: ctx.user.id },
+      orderBy: [{ attemptNumber: 'desc' }],
+      select: { assignmentId: true, status: true, submittedAt: true, score: true, attemptNumber: true },
+    });
+    const latest = new Map<string, any>();
+    for (const submission of submissions) {
+      if (!latest.has(submission.assignmentId)) latest.set(submission.assignmentId, submission);
+    }
+    const now = Date.now();
+    return {
+      assignments: assignments.map((assignment: any) => ({
+        ...assignment,
+        submission: latest.get(assignment.id) ?? null,
+        pastDue: assignment.dueAt ? assignment.dueAt.getTime() < now : false,
+      })),
+    };
+  }),
+
   submitAssignment: protectedProcedure
     .input(z.object({
       assignmentId: z.string(),
@@ -744,6 +800,18 @@ export const academyRouter = router({
     .mutation(async ({ ctx, input }) => {
       const { assignment, access } = await getAssignmentWithAccess(ctx, input.assignmentId);
       if (access.role !== 'STUDENT') throw new TRPCError({ code: 'FORBIDDEN', message: 'Only students submit assignments.' });
+      // The R16 tie-in (2026-12-14): work handed in from the kids product must be a kids story. Checked here as well as when
+      // the workspace is opened, because this is the call that actually attaches the project to the submission.
+      if (input.projectId) {
+        const project = await (ctx.prisma as any).storyProject.findFirst({
+          where: { id: input.projectId, userId: ctx.user.id },
+          select: { id: true, audienceMode: true },
+        });
+        if (!project) throw new TRPCError({ code: 'FORBIDDEN', message: 'Academy assignment can only be attached to your own project.' });
+        if (ctx.isR16 && project.audienceMode !== 'KIDS') {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'In R16, hand in a story you made in R16 (kids stories only).' });
+        }
+      }
       if (assignment.status === 'CLOSED') {
         throw new TRPCError({ code: 'FORBIDDEN', message: 'This assignment is closed and is no longer accepting submissions.' });
       }
