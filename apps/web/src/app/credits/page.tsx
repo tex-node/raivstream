@@ -37,6 +37,27 @@ export default function CreditsPage() {
     );
   }
 
+  const handleBachsPurchase = async (tag: string) => {
+    setLoading(`bachs:${tag}`);
+    try {
+      const res = await fetch('/api/bachs/initialize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ packageTag: tag }),
+      });
+      const data = await res.json() as { url?: string; error?: string };
+      if (data.url) {
+        window.location.href = data.url;
+      } else {
+        alert(data.error ?? 'Failed to initialize payment');
+      }
+    } catch {
+      alert('Network error — please try again');
+    } finally {
+      setLoading(null);
+    }
+  };
+
   const handlePurchase = async (tag: string) => {
     setLoading(tag);
     try {
@@ -123,23 +144,28 @@ export default function CreditsPage() {
                   </div>
                 </div>
 
-                <button
-                  onClick={() => handlePurchase(pkg.tag)}
-                  disabled={!!loading}
-                  className="px-5 py-2.5 rounded-xl font-semibold text-sm transition-all disabled:opacity-50 hover:opacity-90"
-                  style={
-                    isPopular
-                      ? { background: 'var(--noc-magenta)', color: '#0B0D14' }
-                      : { background: 'var(--noc-card)', border: '1px solid var(--noc-hairline)', color: 'var(--noc-t1)' }
-                  }
-                >
-                  {isLoading ? (
-                    <span className="flex items-center gap-2">
-                      <span className="w-4 h-4 rounded-full animate-spin" style={{ border: '2px solid rgba(233,233,237,0.3)', borderTopColor: 'currentColor' }} />
-                      Wait…
-                    </span>
-                  ) : 'Buy'}
-                </button>
+                <div className="flex flex-col items-end gap-2">
+                  <button
+                    onClick={() => handleBachsPurchase(pkg.tag)}
+                    disabled={!!loading}
+                    className="px-5 py-2.5 rounded-xl font-semibold text-sm transition-all disabled:opacity-50 hover:opacity-90"
+                    style={
+                      isPopular
+                        ? { background: 'var(--noc-magenta)', color: '#0B0D14' }
+                        : { background: 'var(--noc-card)', border: '1px solid var(--noc-hairline)', color: 'var(--noc-t1)' }
+                    }
+                  >
+                    {loading === `bachs:${pkg.tag}` ? 'Wait…' : 'Pay with Bachs'}
+                  </button>
+                  <button
+                    onClick={() => handlePurchase(pkg.tag)}
+                    disabled={!!loading}
+                    className="px-3 py-1.5 rounded-lg text-xs transition-all disabled:opacity-50 hover:opacity-90"
+                    style={{ border: '1px solid var(--noc-hairline)', color: 'var(--noc-t5)' }}
+                  >
+                    {isLoading ? 'Wait…' : 'Paystack'}
+                  </button>
+                </div>
               </div>
             );
           })}
