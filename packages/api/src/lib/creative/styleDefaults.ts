@@ -12,7 +12,7 @@
  */
 import { DEFAULT_LOOK, type CinematicLook } from './look/look';
 
-export type StyleDefaultKey = 'suspense' | 'drama' | 'comedy' | 'educational' | 'commercial' | 'transformation';
+export type StyleDefaultKey = 'suspense' | 'drama' | 'comedy' | 'heartfelt' | 'action' | 'educational' | 'commercial' | 'transformation';
 
 export interface StyleDefault {
   key: StyleDefaultKey;
@@ -46,6 +46,20 @@ export const STYLE_DEFAULTS: Record<StyleDefaultKey, StyleDefault> = {
     label: 'Physical comedy — wide framing, held shots, visual gags',
     basis: 'silent-comedy staging',
     look: { lens: 24, movement: 'static', lighting: 'high-key', grade: 'warm' },
+    neutral: false,
+  },
+  heartfelt: {
+    key: 'heartfelt',
+    label: 'Heartfelt comedy — warm close-ups, gentle moves, small gestures',
+    basis: 'silent-comedy pathos',
+    look: { lens: 50, movement: 'push-in', lighting: 'golden-hour', grade: 'warm' },
+    neutral: false,
+  },
+  action: {
+    key: 'action',
+    label: 'Action — circling camera, bold contrast, big scale',
+    basis: 'blockbuster action technique',
+    look: { lens: 24, movement: 'orbit', lighting: 'golden-hour', grade: 'teal-orange' },
     neutral: false,
   },
   educational: {
@@ -129,6 +143,8 @@ export function resolveStyleDefault(input: {
     suspense: 'suspense',
     thriller: 'suspense',
     comedy: 'comedy',
+    heartfelt: 'heartfelt',
+    action: 'action',
     education: 'educational',
     educational: 'educational',
     commercial: 'commercial',

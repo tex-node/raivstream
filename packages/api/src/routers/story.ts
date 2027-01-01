@@ -39,6 +39,7 @@ import {
 } from '../lib/creativeCritic';
 import { DEFAULT_R16_STORY_VISUAL_STYLE, DEFAULT_STORY_VISUAL_STYLE, enforceR16Style, isR16VisualStyle, normaliseStoryVisualStyle, styleLabel, stylePromptBlock, type StoryVisualStyleKey } from '../lib/storyVisualStyles';
 import { snapshotChapterVersion } from '../lib/story/chapterVersioning';
+import { carriedCliffhanger } from '../lib/homer/storyGuideService';
 import { createBatchRun, runBatch, recoverStuckBatchRuns, type BatchDeps } from '../lib/story/batchGeneration';
 import { randomBytes } from 'node:crypto';
 import {
@@ -4781,7 +4782,9 @@ export const storyRouter = router({
       }
 
       const audienceMode = resolveAudienceMode(ctx, project.audienceMode as StoryAudienceMode);
+      const lastChapter = project.chapters[project.chapters.length - 1]!;
       const story = await storyTextService.continueStory({
+        carryOver: await carriedCliffhanger(ctx.prisma, { chapterId: lastChapter.id }, lastChapter.body),
         projectTitle: project.title,
         originalIdea: project.originalIdea ?? project.logline ?? project.title,
         previousChapters: project.chapters.map((chapter) => ({

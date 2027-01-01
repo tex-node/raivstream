@@ -75,7 +75,7 @@ export const creativeRouter = router({
 
   /** An override is a stored value, not UI state: a creator who changes their default expects it to persist. */
   setStyleDefault: creativeProcedure
-    .input(z.object({ key: z.enum(['suspense', 'drama', 'comedy', 'educational', 'commercial', 'transformation']) }))
+    .input(z.object({ key: z.enum(['suspense', 'drama', 'comedy', 'heartfelt', 'action', 'educational', 'commercial', 'transformation']) }))
     .mutation(async ({ ctx, input }) => {
       if (ctx.isR16) throw new TRPCError({ code: 'FORBIDDEN', message: 'Style defaults are not available here.' });
       await ctx.prisma.user.update({ where: { id: ctx.user.id }, data: { styleDefaultKey: input.key } });

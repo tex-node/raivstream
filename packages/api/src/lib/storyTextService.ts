@@ -48,6 +48,8 @@ export interface StoryTextProvider {
     originalIdea: string;
     previousChapters: Array<{ chapterNumber: number; title: string; summary: string; body: string }>;
     audienceMode: StoryAudienceMode;
+    /** A cliffhanger the new chapter has to pick up. */
+    carryOver?: string | null;
   }, opts?: { userId?: string | null }): Promise<GeneratedStory>;
   /** Rewrite ONE paragraph per a directive (e.g. "Develop this idea"). Returns
    * the rewritten paragraph text (not the whole chapter). */
@@ -554,6 +556,7 @@ class OpenAICompatibleStoryTextProvider implements StoryTextProvider {
     originalIdea: string;
     previousChapters: Array<{ chapterNumber: number; title: string; summary: string; body: string }>;
     audienceMode: StoryAudienceMode;
+    carryOver?: string | null;
   }, _opts?: { userId?: string | null }) {
     if (!this.enabled) return this.fallback.continueStory(params);
     try {
@@ -568,6 +571,7 @@ class OpenAICompatibleStoryTextProvider implements StoryTextProvider {
           `Original idea: ${params.originalIdea}`,
           `Audience mode: ${params.audienceMode}`,
           `Previous chapters: ${JSON.stringify(params.previousChapters)}`,
+          ...(params.carryOver ? [params.carryOver] : []),
           `Write chapter ${params.previousChapters.length + 1}. Return JSON with title, summary, body, ageRange, mainCharacterName, supportingCharacters, theme, sceneHints, and characterMemory.`,
         ].join('\n'),
       );

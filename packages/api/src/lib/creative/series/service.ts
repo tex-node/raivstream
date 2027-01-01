@@ -11,6 +11,7 @@
 import type { PrismaClient } from '@raivstream/database';
 import { isCreativeSeriesEnabled } from '../featureFlags';
 import { CreativeError } from '../shared/errors';
+import { carriedCliffhanger } from '../../homer/storyGuideService';
 import { emptyCanon, seriesCanonService } from './canon';
 import { emptyMemory, seriesMemoryService } from './memory';
 import { seriesContextService } from './context';
@@ -99,6 +100,12 @@ export class SeriesService {
     const episodeNumber = input.episodeNumber ?? (latest?.episodeNumber ?? 0) + 1;
     const title = input.title ?? `Episode ${episodeNumber}`;
 
+    // The episode just before this one may have ended on a cliffhanger this one has to pick up.
+    const previous = (await prisma.creativeEpisode.findMany({ where: { seriesId: series.id }, orderBy: [{ seasonNumber: 'asc' }, { episodeNumber: 'asc' }] })).pop();
+    const carryOver = previous ? await carriedCliffhanger(prisma, { episodeId: previous.id }, previous.synopsis ?? '') : null;
+    const withCarryOver = (intent: string) => (carryOver ? `${intent}\n\n${carryOver}` : intent);
+    const refinedIntent = input.synopsis ?? input.prompt ?? null;
+
     const project = await prisma.creativeProject.create({
       data: { userId: input.userId, title, projectType: 'STORY', status: 'PLANNING', seriesId: series.id },
     });
@@ -120,8 +127,8 @@ export class SeriesService {
     await prisma.creativeBrief.create({
       data: {
         projectId: project.id,
-        originalIntent: input.prompt ?? input.synopsis ?? title,
-        refinedIntent: input.synopsis ?? input.prompt ?? null,
+        originalIntent: withCarryOver(input.prompt ?? input.synopsis ?? title),
+        refinedIntent: refinedIntent && withCarryOver(refinedIntent),
         objective: 'tell this episode of the series',
       },
     });

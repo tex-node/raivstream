@@ -417,6 +417,7 @@ model User {
   /// The creator's chosen style default (2026-11-17). Per CREATOR, not per project: the default is the
   /// creator's taste and applies across their work, while CinematicLook is per project.
   styleDefaultKey String?
+  storyGuideSuggestions StoryGuideSuggestion[]
 }
 
 model AnalyticsEvent {
@@ -1288,6 +1289,7 @@ model StoryChapter {
   @@index([projectId])
   @@index([projectId, chapterNumber])
   @@map("story_chapters")
+  storyGuideSuggestions StoryGuideSuggestion[]
 }
 
 model StoryChapterVersion {
@@ -1300,7 +1302,7 @@ model StoryChapterVersion {
   summary         String?
   body            String
   createdByUserId String
-  source          String       // 'EDIT' | 'REWRITE_PARAGRAPH' | 'REGENERATE' | 'MANUAL'
+  source          String       // 'EDIT' | 'REWRITE_PARAGRAPH' | 'REGENERATE' | 'MANUAL' | 'HOMER'
   sourceMetadata  Json?
 
   createdAt       DateTime     @default(now())
@@ -2867,6 +2869,7 @@ model CreativeEpisode {
   @@unique([seriesId, seasonNumber, episodeNumber])
   @@index([seriesId])
   @@map("creative_episodes")
+  storyGuideSuggestions StoryGuideSuggestion[]
 }
 
 model CreativeStudio {
@@ -3216,4 +3219,39 @@ model HomerDecisionEvent {
 
   @@index([projectId, at])
   @@map("homer_decision_events")
+}
+
+/// One suggestion from Homer's story guide (HOMER-1). The story changes only when the person uses one.
+model StoryGuideSuggestion {
+  id               String           @id @default(cuid())
+  userId           String
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Suggestions offered together.
+  batchId          String
+  position         Int
+  kind             String           // 'IDEA' | 'FINISH' | 'ENDING' | 'CLIFFHANGER'
+  chapterId        String?
+  chapter          StoryChapter?    @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  episodeId        String?
+  episode          CreativeEpisode? @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  styles           String[]
+  title            String
+  text             String
+  why              String
+  /// Paragraphs of the text it was written for that stay before it.
+  keep             Int
+  /// Hash of that text. A suggestion is refused once the text has changed.
+  baseHash         String
+  detail           Json?
+  status           String           @default("OFFERED") // 'OFFERED' | 'ACCEPTED' | 'REJECTED' | 'UNDONE'
+  decidedAt        DateTime?
+  /// False once the person resets their leaning.
+  countsForLeaning Boolean          @default(true)
+  createdAt        DateTime         @default(now())
+
+  @@index([userId, createdAt])
+  @@index([batchId])
+  @@index([chapterId, status])
+  @@index([episodeId, status])
+  @@map("story_guide_suggestions")
 }
