@@ -18,6 +18,7 @@
  * is a build of its own. Refusing the length is more honest than producing a plan that cannot be assembled.
  */
 import { buildCreativePlan, type PlanScene, type PlanTimelineEntry, type CreativeProductionPlanState } from './plan';
+import { scriptScenes, type FilmScript, type ScriptScene } from './longFilmScript';
 import type { ProductionContext } from './contextAdapter';
 import type { CreativeBriefState, CreativeBibleState, CreativeProjectType } from '../shared/types';
 
@@ -83,6 +84,34 @@ function cloneSceneForFilm(scene: PlanScene, order: number, pass: number): PlanS
   };
 }
 
+/**
+ * A scene with its written words in place of the template's. Timing comes from the template, so writing the script never changes
+ * the price. Ids carry the script's version: a run skips scenes that are already made, so a new script that reused the old ids
+ * would quietly keep the old film's pictures.
+ */
+function applyScript(scene: PlanScene, written: ScriptScene, script: FilmScript, version: number): PlanScene {
+  const sceneId = `V${version}_${scene.sceneId}`;
+  const looks = script.people.filter((person) => written.people.includes(person.name)).map((person) => `${person.name}: ${person.look}`);
+  const sentences = [`${written.place}, ${written.time}`, written.look, ...looks].map((part) => part.replace(/[.\s]+$/, ''));
+  return {
+    ...scene,
+    sceneId,
+    title: written.title,
+    beat: written.leadsTo,
+    description: written.happens,
+    location: written.place,
+    timeOfDay: written.time,
+    characters: written.people,
+    narration: written.narration,
+    creativeDirection: sentences.join('. '),
+    motionDirection: written.camera.replace(/[.\s]+$/, ''),
+    shots: scene.shots.map((shot, index) => {
+      const words = written.shots[index] ?? written.happens;
+      return { ...shot, shotId: `V${version}_${shot.shotId}`, title: words, description: words };
+    }),
+  };
+}
+
 /** Greedy grouping: fill a chapter until the next scene would exceed the budget, then start the next one. */
 export function groupIntoChapters(scenes: PlanScene[]): LongFilmChapter[] {
   const chapters: LongFilmChapter[] = [];
@@ -114,8 +143,9 @@ export function groupIntoChapters(scenes: PlanScene[]): LongFilmChapter[] {
 }
 
 /**
- * The plan for a film of `targetSeconds`, or the reason it cannot be planned. Scenes cycle the project type's structure
- * (`pass 2`, `pass 3` …) so the beats stay in proportion rather than repeating a single template in one block.
+ * The plan for a film of `targetSeconds`, or the reason it cannot be planned. Without `written` this is only the film's shape
+ * (scene count, chapters, price), with the project type's structure cycling to fill the length. What gets produced is the
+ * same shape with every scene's own words from the approved script.
  */
 export function buildLongFilmPlan(input: {
   projectType: CreativeProjectType;
@@ -124,6 +154,7 @@ export function buildLongFilmPlan(input: {
   bible?: CreativeBibleState | null;
   context?: ProductionContext;
   version?: number;
+  written?: { script: FilmScript; version: number };
 }): LongFilmPlan {
   const targetSeconds = Math.round(input.targetSeconds);
   const empty = {
@@ -165,10 +196,16 @@ export function buildLongFilmPlan(input: {
   const averageSceneSeconds = base.totalRuntimeSeconds / base.scenes.length;
   const sceneBudget = Math.max(base.scenes.length, Math.ceil(targetSeconds / averageSceneSeconds));
 
+  const words = input.written ? scriptScenes(input.written.script) : null;
+  if (words && words.length !== sceneBudget) {
+    return { ...empty, blocked: 'The project changed after this script was written. Write the script again.' };
+  }
+
   const scenes: PlanScene[] = [];
   for (let index = 0; index < sceneBudget; index += 1) {
     const template = base.scenes[index % base.scenes.length];
-    scenes.push(cloneSceneForFilm(template, index, Math.floor(index / base.scenes.length)));
+    const scene = cloneSceneForFilm(template, index, Math.floor(index / base.scenes.length));
+    scenes.push(input.written && words ? applyScript(scene, words[index] as ScriptScene, input.written.script, input.written.version) : scene);
   }
 
   let cursor = 0;
@@ -188,6 +225,7 @@ export function buildLongFilmPlan(input: {
     totalRuntimeSeconds: cursor,
     timeline,
     chapters,
+    ...(input.written ? { scriptVersion: input.written.version } : {}),
     notes: [
       `Planned as ${chapters.length} chapter${chapters.length === 1 ? '' : 's'} of at most ${CHAPTER_MAX_SECONDS} s, so every assembly stays inside the renderer's wall clock and a failure costs one chapter, not the film.`,
       `Estimated ${credits.toLocaleString()} credits (≈ ₦${credits.toLocaleString()}) at ${CREDITS_PER_SCENE} credits per scene; the run is capped at ${longFilmCreditCeiling(credits).toLocaleString()} credits.`,

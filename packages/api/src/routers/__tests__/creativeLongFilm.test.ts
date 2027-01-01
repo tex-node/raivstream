@@ -74,12 +74,31 @@ describe('creative.production.longFilmPlan', () => {
     await expect(callerFor(fakeDb(PROJECT), 'user_2').longFilmPlan({ projectId: 'p1', targetSeconds: 180 })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
-  it('refuses to start a film whose length it cannot plan', async () => {
-    await expect(callerFor(fakeDb(PROJECT)).startLongFilm({ projectId: 'p1', targetSeconds: 90 })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  it('refuses to start a film that has no approved script', async () => {
+    await expect(callerFor(fakeDb(PROJECT)).startLongFilm({ projectId: 'p1', scriptVersion: 1 })).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+      message: expect.stringMatching(/approve the script/i),
+    });
   });
 
-  it('does not start a film for another user', async () => {
-    await expect(callerFor(fakeDb(PROJECT), 'user_2').startLongFilm({ projectId: 'p1', targetSeconds: 180 })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  it('refuses the old way of starting, by length alone', async () => {
+    await expect(callerFor(fakeDb(PROJECT)).startLongFilm({ projectId: 'p1', targetSeconds: 180 } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+
+  it('does not start, read, write, edit or approve for another user', async () => {
+    const stranger = callerFor(fakeDb(PROJECT), 'user_2');
+    const refused = { code: 'NOT_FOUND' };
+    await expect(stranger.startLongFilm({ projectId: 'p1', scriptVersion: 1 })).rejects.toMatchObject(refused);
+    await expect(stranger.longFilmScript({ projectId: 'p1' })).rejects.toMatchObject(refused);
+    await expect(stranger.writeLongFilmScript({ projectId: 'p1', targetSeconds: 180 })).rejects.toMatchObject(refused);
+    await expect(stranger.editLongFilmScene({ projectId: 'p1', version: 1, sceneIndex: 0, title: 't', happens: 'h', narration: '' })).rejects.toMatchObject(refused);
+    await expect(stranger.approveLongFilmScript({ projectId: 'p1', version: 1, credits: 1 })).rejects.toMatchObject(refused);
+  });
+
+  it('is closed on the kids site', async () => {
+    const kids = creativeProductionRouter.createCaller({ prisma: fakeDb(PROJECT), user: USER, isR16: true, ip: '127.0.0.1' } as never);
+    await expect(kids.longFilmScript({ projectId: 'p1' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(kids.writeLongFilmScript({ projectId: 'p1', targetSeconds: 180 })).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
   it('is disabled when the preview flag is off', async () => {

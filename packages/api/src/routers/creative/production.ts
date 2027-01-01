@@ -4,6 +4,7 @@ import { creativeProcedure, router } from '../../trpc';
 import { productionPlanService } from '../../lib/creative/production/service';
 import { recoverStuckProductions } from '../../lib/creative/production/runner';
 import { buildLongFilmPlan, LONG_FILM_MAX_SECONDS, LONG_FILM_MIN_SECONDS } from '../../lib/creative/production/longFilm';
+import { approveLongFilmScript, editLongFilmScene, getLongFilmScript, writeLongFilmScript } from '../../lib/creative/production/longFilmScriptService';
 import { buildRunDiagnostics } from '../../lib/creative/production/diagnostics';
 import { isCreativePreviewEnabled, isCreativeProductionEnabled } from '../../lib/creative/featureFlags';
 import { CreativeError } from '../../lib/creative/shared/errors';
@@ -75,29 +76,71 @@ export const creativeProductionRouter = router({
         estimatedNaira: result.estimatedNaira,
         creditCeiling: result.creditCeiling,
         notes: result.notes,
-        scenes: (result.plan?.scenes ?? []).map((scene) => ({
-          sceneId: scene.sceneId,
-          order: scene.order,
-          title: scene.title,
-          beat: scene.beat,
-          estimatedDurationSeconds: scene.estimatedDurationSeconds,
-          shotCount: scene.shots.length,
-        })),
       };
     }),
 
-  /**
-   * Start a long film (10.1 launch, 2026-12-13). Builds the chaptered plan, persists it, and hands the run to the production
-   * queue with the plan's own credit ceiling. The creator pressed Start after the price page, so that is the approval.
-   */
+  /** The film's script, with the price of making exactly that script. Null until one is written. */
+  longFilmScript: creativeProcedure
+    .input(z.object({ projectId: z.string() }))
+    .query(async ({ ctx, input }) => {
+      try {
+        return await getLongFilmScript(ctx.prisma, { projectId: input.projectId, userId: ctx.user.id });
+      } catch (error) {
+        throw toTrpcError(error, 'The script could not be opened.');
+      }
+    }),
+
+  /** Write a script, or replace it with a new one. Free, and it never changes a film that is already being made. */
+  writeLongFilmScript: creativeProcedure
+    .input(z.object({
+      projectId: z.string(),
+      targetSeconds: z.number().int().min(LONG_FILM_MIN_SECONDS).max(LONG_FILM_MAX_SECONDS),
+      note: z.string().trim().max(500).optional(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      try {
+        return await writeLongFilmScript(ctx.prisma, { ...input, userId: ctx.user.id });
+      } catch (error) {
+        throw toTrpcError(error, 'The script could not be written. Nothing was charged.');
+      }
+    }),
+
+  editLongFilmScene: creativeProcedure
+    .input(z.object({
+      projectId: z.string(),
+      version: z.number().int().positive(),
+      sceneIndex: z.number().int().min(0),
+      title: z.string().max(90),
+      happens: z.string().max(600),
+      narration: z.string().max(260),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      try {
+        return await editLongFilmScene(ctx.prisma, { ...input, userId: ctx.user.id });
+      } catch (error) {
+        throw toTrpcError(error, 'The scene could not be saved.');
+      }
+    }),
+
+  approveLongFilmScript: creativeProcedure
+    .input(z.object({ projectId: z.string(), version: z.number().int().positive(), credits: z.number().int().min(0) }))
+    .mutation(async ({ ctx, input }) => {
+      try {
+        return await approveLongFilmScript(ctx.prisma, { ...input, userId: ctx.user.id });
+      } catch (error) {
+        throw toTrpcError(error, 'The script could not be approved.');
+      }
+    }),
+
+  /** Start making the approved script. Refused unless this exact version was approved at this price or higher. */
   startLongFilm: creativeProcedure
-    .input(z.object({ projectId: z.string(), targetSeconds: z.number().int().min(LONG_FILM_MIN_SECONDS - 60).max(LONG_FILM_MAX_SECONDS + 600) }))
+    .input(z.object({ projectId: z.string(), scriptVersion: z.number().int().positive() }))
     .mutation(async ({ ctx, input }) => {
       try {
         const result = await productionPlanService.startLongFilm(ctx.prisma, {
           projectId: input.projectId,
           userId: ctx.user.id,
-          targetSeconds: input.targetSeconds,
+          scriptVersion: input.scriptVersion,
         });
         return {
           started: result.started,

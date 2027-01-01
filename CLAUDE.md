@@ -45,6 +45,7 @@ packages/api/src/lib/authService.ts   — registerUser, loginUser, refreshTokens
 packages/api/src/lib/promptModeration.ts — moderatePrompt() — Layer 1: regex blocklist, Layer 2: OpenAI omni-moderation-latest text
 packages/api/src/lib/contentScanner.ts   — scanAndUpdateVideo() — OpenAI omni-moderation-latest image scan, fire-and-forget
 packages/api/src/lib/r2.ts            — uploadBufferToR2(), mirrorUrlToR2() — server-side R2 uploads for AI generation output
+packages/api/src/lib/creative/production/longFilmScript.ts - writes a long film's script (every scene its own, never stock scenes); longFilmScriptService.ts stores, edits and approves it. Only an approved version can start, at no more than the approved price; optional LONG_FILM_SCRIPT_MODEL, needs OPENAI_API_KEY
 packages/api/src/lib/analytics.ts     - first-party event tracking for Story Playground funnel and feedback
 packages/api/src/lib/academyTemplates.ts - reusable Academy filmmaking course and rubric templates
 packages/api/src/lib/generators/
