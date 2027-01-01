@@ -213,6 +213,6 @@ describe('breakerFor', () => {
 
   it('returns a stable per-provider singleton', () => {
     expect(breakerFor('fal')).toBe(breakerFor('fal'));
-    expect(breakerFor('fal')).not.toBe(breakerFor('lyria'));
+    expect(breakerFor('fal')).not.toBe(breakerFor('mureka'));
   });
 });

@@ -7,7 +7,7 @@
  * database.
  *
  * Database:  disposable localhost:5433 cluster (trust auth, not the VPS)
- * Mocks:     generateMusic (Lyria), uploadBufferToR2 (R2)
+ * Mocks:     generateMusic (Mureka), uploadBufferToR2 (R2)
  * Real:      deductCredits, refundCredits, resolveFeatureCreditRate, all DB ops
  *
  * Skips gracefully when the test database is not reachable (CI without the
@@ -24,7 +24,7 @@ const AudioTrackType        = { MUSIC: 'MUSIC'           } as const;
 const CreativeApprovalKind  = { CREATIVE: 'CREATIVE'     } as const;
 const CreativeApprovalStatus = { APPROVED: 'APPROVED'   } as const;
 
-// ── Provider mocks (never call real Lyria or real R2) ─────────────────────────
+// ── Provider mocks (never call real Mureka or real R2) ─────────────────────────
 // vi.hoisted creates the mock instances ONCE before any factory runs; the factory
 // then references them so the service and test always share the same vi.fn() objects.
 // ALL four functions are hoisted so that vitest's restoreMocks:true (which resets
@@ -36,14 +36,14 @@ const CreativeApprovalStatus = { APPROVED: 'APPROVED'   } as const;
 const mocks = vi.hoisted(() => ({
   generateMusic:       vi.fn<() => Promise<{ audio: Buffer; mimeType: string }>>(),
   uploadBufferToR2:    vi.fn<() => Promise<string | null>>(),
-  isLyriaMusicEnabled: vi.fn<() => boolean>(),
-  lyriaModelId:        vi.fn<() => string>(),
+  isMusicAvailable: vi.fn<() => boolean>(),
+  MUSIC_MODEL: 'test-model',
 }));
 
-vi.mock('../../generators/lyriaMusic', () => ({
+vi.mock('../../generators/music', () => ({
   generateMusic:       mocks.generateMusic,
-  isLyriaMusicEnabled: mocks.isLyriaMusicEnabled,
-  lyriaModelId:        mocks.lyriaModelId,
+  isMusicAvailable: mocks.isMusicAvailable,
+  MUSIC_MODEL: 'test-model',
 }));
 
 vi.mock('../../r2', () => ({
@@ -159,15 +159,13 @@ beforeEach(() => {
     mimeType: 'audio/mp3',
   });
   mocks.uploadBufferToR2.mockResolvedValue('https://cdn.test/phase6d-integration.mp3');
-  mocks.isLyriaMusicEnabled.mockReturnValue(true);
-  mocks.lyriaModelId.mockReturnValue('lyria-3-clip-preview');
+  mocks.isMusicAvailable.mockReturnValue(true);
 });
 
 afterEach(() => {
   mocks.generateMusic.mockClear();
   mocks.uploadBufferToR2.mockClear();
-  mocks.isLyriaMusicEnabled.mockClear();
-  mocks.lyriaModelId.mockClear();
+  mocks.isMusicAvailable.mockClear();
 });
 
 // ── Helper to build per-iteration fixtures ────────────────────────────────────
@@ -219,7 +217,7 @@ function makeInput(versionId: string): GenerateMusicInput {
     creativeProjectId:  projectId,
     userId,
     creatorInstructions: undefined,
-    deps: { env: { LYRIA_MUSIC_ENABLED: 'true' } as NodeJS.ProcessEnv },
+    deps: { env: { MUSIC_GENERATION_ENABLED: 'true' } as NodeJS.ProcessEnv },
   };
 }
 
@@ -229,7 +227,7 @@ describe('Phase 6D — PostgreSQL concurrency gate (real DB)', () => {
 
   describe('Race test — same track, concurrent requests', () => {
     it(
-      `two concurrent requests produce exactly 1 cue, 1 Lyria call, 1 net charge — across ${RACE_ITERATIONS} iterations`,
+      `two concurrent requests produce exactly 1 cue, 1 Mureka call, 1 net charge — across ${RACE_ITERATIONS} iterations`,
       async () => {
         if (!db) return; // skip gracefully when test DB is not available
         let totalNetCharges = 0;
@@ -253,7 +251,7 @@ describe('Phase 6D — PostgreSQL concurrency gate (real DB)', () => {
           expect(cues).toHaveLength(1);
           expect(cues[0]!.audioAssetId).not.toBeNull();
 
-          // ── Lyria invariant: at most one call per iteration — NEVER two
+          // ── Mureka invariant: at most one call per iteration — NEVER two
           expect(mocks.generateMusic).toHaveBeenCalledTimes(1);
 
           // ── Outcome classification
@@ -338,7 +336,7 @@ describe('Phase 6D — PostgreSQL concurrency gate (real DB)', () => {
         expect(cuesA[0]!.audioAssetId).not.toBeNull();
         expect(cuesB[0]!.audioAssetId).not.toBeNull();
 
-        // Two Lyria calls (one per track)
+        // Two Mureka calls (one per track)
         expect(mocks.generateMusic).toHaveBeenCalledTimes(2);
       },
     );

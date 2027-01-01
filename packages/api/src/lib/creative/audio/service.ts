@@ -31,11 +31,10 @@ import {
 } from '../../generators/elevenLabsTts';
 import {
   generateMusic,
-  isLyriaMusicEnabled,
-  lyriaModelId,
-  type LyriaMusicInput,
-  type LyriaMusicDeps,
-} from '../../generators/lyriaMusic';
+  isMusicAvailable,
+  MUSIC_MODEL,
+  type MusicDeps,
+} from '../../generators/music';
 import { uploadBufferToR2 } from '../../r2';
 import { moderatePrompt } from '../../promptModeration';
 
@@ -377,17 +376,17 @@ export async function generateNarrationForCue(
   }
 }
 
-// ─── Phase 6C — Music brief + final-stage Lyria generation ──────────────────
+// ─── Phase 6C — Music brief + final-stage music generation ──────────────────
 
 export interface MusicBrief {
   prompt: string;
   negativePrompt: string;
-  /** Resolved duration used to inform Lyria of the desired track length. */
+  /** Resolved duration used to inform the model of the desired track length. */
   durationSeconds: number;
 }
 
 /**
- * Pure function: derive a Google Lyria music brief from the approved creative
+ * Pure function: derive a music brief from the approved creative
  * state and the bible's audio language spec.
  *
  * Creator instructions always take precedence over inferred preferences.
@@ -428,7 +427,7 @@ export interface GenerateMusicInput {
   userId: string;
   /** Creator-supplied text instructions override inferred music brief. */
   creatorInstructions?: string;
-  deps?: LyriaMusicDeps;
+  deps?: MusicDeps;
 }
 
 export interface GenerateMusicResult {
@@ -450,7 +449,7 @@ export interface GenerateMusicResult {
  * set), the existing asset is returned with creditsUsed=0 and reused=true.
  *
  * Fail-closed: throws PRECONDITION_FAILED when:
- *   - Lyria is disabled (isLyriaMusicEnabled() = false)
+ *   - Music is switched off or has no fal key (isMusicAvailable() = false)
  *   - The version is not CREATIVE-approved
  *   - The audio plan or MUSIC track is absent
  *   - The story:audio_generation credit rate is not configured
@@ -463,8 +462,8 @@ export async function generateMusicForVersion(
 ): Promise<GenerateMusicResult | null> {
   if (!isCreativeAudioEnabled()) return null;
 
-  if (!isLyriaMusicEnabled(input.deps?.env)) {
-    throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'Lyria music generation is not enabled on this server.' });
+  if (!isMusicAvailable(input.deps?.env)) {
+    throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'Music generation is not enabled on this server.' });
   }
 
   // Authorization — version must carry a CREATIVE approval.
@@ -593,7 +592,7 @@ export async function generateMusicForVersion(
 
   try {
     const musicResult = await generateMusic(
-      { prompt: brief.prompt, negativePrompt: brief.negativePrompt } satisfies LyriaMusicInput,
+      { prompt: brief.prompt, negativePrompt: brief.negativePrompt },
       input.deps ?? {},
     );
     const ext = musicResult.mimeType.includes('wav') ? 'wav' : 'mp3';
@@ -612,7 +611,7 @@ export async function generateMusicForVersion(
         mimeType: musicResult.mimeType,
         sourceKind: 'SYNTHETIC_MUSIC',
         promptText: brief.prompt,
-        providerJobId: `lyria:${lyriaModelId(input.deps?.env)}`,
+        providerJobId: `fal:${MUSIC_MODEL}`,
       },
       select: { id: true },
     });

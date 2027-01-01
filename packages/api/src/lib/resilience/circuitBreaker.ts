@@ -1,7 +1,7 @@
 /**
  * Operational patterns §1.2 — per-provider circuit breakers.
  *
- * When a provider (fal, ElevenLabs, Lyria, …) is down or hanging, every request
+ * When a provider (fal, ElevenLabs, Mureka, …) is down or hanging, every request
  * otherwise waits out the full client timeout before failing. A breaker turns
  * that into a fast, typed rejection after N failures in a sliding window, then
  * probes once after a cooldown before letting traffic through again.
@@ -313,7 +313,7 @@ export class CircuitBreaker {
 
 /**
  * Per-provider defaults. Generation providers trip fast and recover fast;
- * ElevenLabs/Lyria rate-limit hard, so a quick trip is correct there too.
+ * ElevenLabs/Mureka rate-limit hard, so a quick trip is correct there too.
  */
 const PROVIDER_DEFAULTS: Record<string, { failureThreshold: number; failureWindowMs: number; cooldownMs: number }> = {
   fal:        { failureThreshold: 5, failureWindowMs: 60_000, cooldownMs: 30_000 },
@@ -322,11 +322,11 @@ const PROVIDER_DEFAULTS: Record<string, { failureThreshold: number; failureWindo
   kling:      { failureThreshold: 5, failureWindowMs: 60_000, cooldownMs: 30_000 },
   gemini:     { failureThreshold: 5, failureWindowMs: 60_000, cooldownMs: 30_000 },
   elevenlabs: { failureThreshold: 5, failureWindowMs: 60_000, cooldownMs: 30_000 },
-  lyria:      { failureThreshold: 5, failureWindowMs: 60_000, cooldownMs: 30_000 },
+  mureka:     { failureThreshold: 5, failureWindowMs: 60_000, cooldownMs: 30_000 },
 };
 
 /** The seven providers with breakers. Admin observability iterates this. */
-export const BREAKER_PROVIDERS = ['fal', 'runpod', 'xai', 'kling', 'gemini', 'elevenlabs', 'lyria'] as const;
+export const BREAKER_PROVIDERS = ['fal', 'runpod', 'xai', 'kling', 'gemini', 'elevenlabs', 'mureka'] as const;
 
 const registry = new Map<string, CircuitBreaker>();
 

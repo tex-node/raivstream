@@ -26,7 +26,9 @@ export type CreativeErrorCode =
   | 'MISSING_SOURCE'
   | 'UNSUPPORTED_SOURCE_OPERATION'
   // A paid provider action whose FeatureCreditRate is missing or inactive: fail closed rather than run it free (2026-12-14).
-  | 'RATE_MISSING';
+  | 'RATE_MISSING'
+  // The price went up after the creator saw it: refuse before charging.
+  | 'PRICE_CHANGED';
 
 export class CreativeError extends Error {
   readonly code: CreativeErrorCode;

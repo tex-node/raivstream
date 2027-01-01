@@ -1,9 +1,9 @@
 /**
- * Phase 6C acceptance tests — Google Lyria music generation bridge.
+ * Phase 6C acceptance tests — Mureka music generation bridge.
  *
  * Covers:
  *   A  buildMusicBrief  — pure mapping function
- *   B  generateMusicForVersion — approval gate, Lyria gate, credit gate,
+ *   B  generateMusicForVersion — approval gate, Mureka gate, credit gate,
  *                                 idempotency, success flow, failure + refund
  */
 
@@ -14,18 +14,18 @@ import { TRPCError } from '@trpc/server';
 
 const mocks = vi.hoisted(() => ({
   generateMusic: vi.fn<() => Promise<{ audio: Buffer; mimeType: string }>>(),
-  isLyriaMusicEnabled: vi.fn<() => boolean>(() => true),
-  lyriaModelId: vi.fn<() => string>(() => 'lyria-3-clip-preview'),
+  isMusicAvailable: vi.fn<() => boolean>(() => true),
+  MUSIC_MODEL: 'test-model',
   uploadBufferToR2: vi.fn<() => Promise<string | null>>(),
   resolveFeatureCreditRate: vi.fn<() => Promise<{ configured: boolean; cost: number; errorCode: string | null }>>(),
   deductCredits: vi.fn<() => Promise<number>>(),
   refundCredits: vi.fn<() => Promise<void>>(),
 }));
 
-vi.mock('../../generators/lyriaMusic', () => ({
+vi.mock('../../generators/music', () => ({
   generateMusic: mocks.generateMusic,
-  isLyriaMusicEnabled: mocks.isLyriaMusicEnabled,
-  lyriaModelId: mocks.lyriaModelId,
+  isMusicAvailable: mocks.isMusicAvailable,
+  MUSIC_MODEL: 'test-model',
 }));
 vi.mock('../../r2', () => ({
   uploadBufferToR2: mocks.uploadBufferToR2,
@@ -248,8 +248,7 @@ describe('generateMusicForVersion', () => {
     process.env.RAIVSTREAM_5_ENABLED       = 'true';
     process.env.RAIVSTREAM_5_AUDIO_ENABLED = 'true';
 
-    mocks.isLyriaMusicEnabled.mockReturnValue(true);
-    mocks.lyriaModelId.mockReturnValue('lyria-3-clip-preview');
+    mocks.isMusicAvailable.mockReturnValue(true);
     mocks.resolveFeatureCreditRate.mockResolvedValue({ configured: true, cost: 100, errorCode: null });
     mocks.deductCredits.mockResolvedValue(100);
     mocks.refundCredits.mockResolvedValue(undefined);
@@ -280,10 +279,10 @@ describe('generateMusicForVersion', () => {
     expect(result).toBeNull();
   });
 
-  // ── Gate: Lyria enabled ─────────────────────────────────────────────────
+  // ── Gate: Mureka enabled ─────────────────────────────────────────────────
 
-  it('throws PRECONDITION_FAILED when Lyria is disabled', async () => {
-    mocks.isLyriaMusicEnabled.mockReturnValue(false);
+  it('throws PRECONDITION_FAILED when Mureka is disabled', async () => {
+    mocks.isMusicAvailable.mockReturnValue(false);
     const prisma = makePrisma();
     await expect(generateMusicForVersion(prisma, BASE_INPUT)).rejects.toMatchObject({
       code: 'PRECONDITION_FAILED',
@@ -363,7 +362,7 @@ describe('generateMusicForVersion', () => {
 
   // ── Success flow ─────────────────────────────────────────────────────────
 
-  it('succeeds: deducts credits, calls Lyria, uploads, creates asset, materialises cue', async () => {
+  it('succeeds: deducts credits, calls Mureka, uploads, creates asset, materialises cue', async () => {
     const prisma = makePrisma();
     const result = await generateMusicForVersion(prisma, BASE_INPUT);
 
@@ -390,7 +389,7 @@ describe('generateMusicForVersion', () => {
         userId: USER_ID,
         creativeVersionId: VERSION_ID,
         sourceKind: 'SYNTHETIC_MUSIC',
-        providerJobId: 'lyria:lyria-3-clip-preview',
+        providerJobId: 'fal:test-model',
       }),
     }));
 
@@ -411,10 +410,10 @@ describe('generateMusicForVersion', () => {
 
   // ── Failure + refund ─────────────────────────────────────────────────────
 
-  it('refunds credits and rethrows when Lyria generation throws', async () => {
-    mocks.generateMusic.mockRejectedValue(new Error('Lyria 503'));
+  it('refunds credits and rethrows when Mureka generation throws', async () => {
+    mocks.generateMusic.mockRejectedValue(new Error('Mureka 503'));
     const prisma = makePrisma();
-    await expect(generateMusicForVersion(prisma, BASE_INPUT)).rejects.toThrow('Lyria 503');
+    await expect(generateMusicForVersion(prisma, BASE_INPUT)).rejects.toThrow('Mureka 503');
     expect(mocks.refundCredits).toHaveBeenCalledWith(
       prisma, USER_ID, 100, 'story:audio_generation', VERSION_ID, expect.any(String),
       `music:refund:story:audio_generation:${CUE_ID}`,
@@ -428,7 +427,7 @@ describe('generateMusicForVersion', () => {
     expect(mocks.refundCredits).toHaveBeenCalled();
   });
 
-  it('does not create AudioAsset on any failure — no asset on Lyria error', async () => {
+  it('does not create AudioAsset on any failure — no asset on Mureka error', async () => {
     mocks.generateMusic.mockRejectedValue(new Error('provider error'));
     const prisma = makePrisma();
     await expect(generateMusicForVersion(prisma, BASE_INPUT)).rejects.toThrow();

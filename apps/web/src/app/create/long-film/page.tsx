@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import { extraButton } from '@/lib/longFilmExtras';
 import { trpc } from '@/lib/trpc';
 
 /**
@@ -21,9 +22,15 @@ export default function LongFilmPage() {
 
   const targetSeconds = Math.round(Number(minutes) * 60);
   const validLength = Number.isFinite(targetSeconds) && targetSeconds >= 120 && targetSeconds <= 1800;
-  const start = trpc.creative.production.startLongFilm.useMutation();
-  const narrate = trpc.creative.production.narrateLongFilm.useMutation();
-  const score = trpc.creative.production.scoreLongFilm.useMutation();
+  const utils = trpc.useUtils();
+  // Starting the film fixes the scenes, and a finished or refused purchase changes the price, so each re-reads it.
+  const refreshExtras = () => utils.creative.production.longFilmExtras.invalidate();
+  const start = trpc.creative.production.startLongFilm.useMutation({ onSettled: refreshExtras });
+  const narrate = trpc.creative.production.narrateLongFilm.useMutation({ onSettled: refreshExtras });
+  const score = trpc.creative.production.scoreLongFilm.useMutation({ onSettled: refreshExtras });
+  const extras = trpc.creative.production.longFilmExtras.useQuery({ projectId }, { enabled: Boolean(projectId) });
+  const narration = extraButton('narration', extras.data?.planned ? extras.data.narration : undefined);
+  const music = extraButton('music', extras.data?.planned ? extras.data.music : undefined);
   const [confirming, setConfirming] = useState(false);
   const plan = trpc.creative.production.longFilmPlan.useQuery(
     { projectId, targetSeconds },
@@ -43,7 +50,11 @@ export default function LongFilmPage() {
           <span className="text-xs font-black uppercase text-[var(--noc-t4)]">Project</span>
           <select
             value={projectId}
-            onChange={(event) => setProjectId(event.target.value)}
+            onChange={(event) => {
+              setProjectId(event.target.value);
+              narrate.reset();
+              score.reset();
+            }}
             className="rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-semibold"
           >
             <option value="">Choose a project</option>
@@ -116,31 +127,36 @@ export default function LongFilmPage() {
                 {start.isPending ? 'Starting…' : start.data ? 'Production started' : 'Start production'}
               </button>
               <button
-                onClick={() => narrate.mutate({ projectId })}
-                disabled={!projectId || narrate.isPending}
+                onClick={() => narration.credits !== null && narrate.mutate({ projectId, maxCredits: narration.credits })}
+                disabled={narration.credits === null || extras.isFetching || narrate.isPending}
                 className="rounded-xl border border-[var(--noc-hairline)] px-4 py-3 text-sm font-black disabled:opacity-40"
               >
-                {narrate.isPending ? 'Voicing the narration…' : 'Add narration'}
+                {narrate.isPending ? 'Voicing the narration…' : narration.label}
               </button>
               {narrate.data && (
                 <p className="text-sm font-bold text-[var(--noc-t3)]">
-                  Narrated {narrate.data.narrated} scene{narrate.data.narrated === 1 ? '' : 's'} · {narrate.data.chargedCredits.toLocaleString()} credits
+                  Narrated {narrate.data.narrated} scene{narrate.data.narrated === 1 ? '' : 's'} · {Math.min(narrate.data.chargedCredits, narrate.variables?.maxCredits ?? 0).toLocaleString()} credits
                 </p>
               )}
               <button
-                onClick={() => score.mutate({ projectId })}
-                disabled={!projectId || score.isPending}
+                onClick={() => music.credits !== null && score.mutate({ projectId, maxCredits: music.credits })}
+                disabled={music.credits === null || extras.isFetching || score.isPending}
                 className="rounded-xl border border-[var(--noc-hairline)] px-4 py-3 text-sm font-black disabled:opacity-40"
               >
-                {score.isPending ? 'Scoring the film…' : 'Add music'}
+                {score.isPending ? 'Scoring the film…' : music.label}
               </button>
               {score.data && (
                 <p className="text-sm font-bold text-[var(--noc-t3)]">
-                  {score.data.skipped ? 'Score already in place' : `Score added · ${score.data.chargedCredits.toLocaleString()} credits`}
+                  {score.data.skipped ? 'Score already in place' : `Score added · ${Math.min(score.data.chargedCredits, score.variables?.maxCredits ?? 0).toLocaleString()} credits`}
                 </p>
               )}
               {score.error && <p className="text-sm font-bold text-red-400">{score.error.message}</p>}
             </div>
+
+            {extras.data && !extras.data.planned && (
+              <p className="text-sm font-bold text-[var(--noc-t3)]">Start production to see the prices for narration and music.</p>
+            )}
+            {extras.error && <p className="text-sm font-bold text-red-400">{extras.error.message}</p>}
 
             {confirming && !start.data && (
               <div className="rounded-xl bg-amber-500/10 p-3">

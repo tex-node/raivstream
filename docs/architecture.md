@@ -146,10 +146,10 @@ Speech generation is provider-agnostic behind `lib/generators/elevenLabsTts.ts`
 Gated by `ELEVENLABS_TTS_ENABLED` + key presence (`ELEVENLABS_API_KEY` or legacy `11_LABS`).
 The movie-render mixer then consumes the materialized asset like any other cue.
 
-**Background music** (Phase 11) mirrors the same shape: `lib/generators/lyriaMusic.ts`
+**Background music** (Phase 11) mirrors the same shape: `lib/generators/music.ts`
 (`generateMusic`, reuses `GEMINI_API_KEY`) + `story.generateCueMusic` for MUSIC/AMBIENCE
-cues (moderate → `story:audio_generation` gate → Lyria → R2 `AudioAsset(sourceKind:'GENERATED_MUSIC')`).
-Models: `lyria-3-clip-preview` (30s) / `lyria-3-pro-preview`; gate `LYRIA_MUSIC_ENABLED`.
+cues (moderate → `story:audio_generation` gate → Mureka 9 on fal.ai → R2 `AudioAsset(sourceKind:'GENERATED_MUSIC')`).
+Model: `mureka/v9/generate/instrumental`; gate `MUSIC_GENERATION_ENABLED` + `FAL_KEY`.
 
 ## 11. Webhook / refund safety
 - fal webhook signature: ED25519 over `${requestId}\n${userId}\n${timestamp}\n${sha256(body)}`, verified against JWKS (`https://rest.fal.ai/.well-known/jwks.json`), ±300s replay window.

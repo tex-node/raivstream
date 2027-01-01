@@ -80,6 +80,18 @@ describe('buildMixFilterGraph', () => {
     expect(graph.filterComplex).toContain('afade=t=out:st=1:d=5');
   });
 
+  it('stops music and ambience at the end of their cue, and never cuts speech there', () => {
+    const graphFor = (trackType: ResolvedCueSource['trackType'], cue: Partial<AudioBlueprintCue>) =>
+      buildMixFilterGraph([{ cue: speechCue(cue), trackType, trackVolume: 1, filePath: '/tmp/a.wav' }], [], CANONICAL_RUNTIME).filterComplex;
+    const cue = { startTimeSeconds: 3, endTimeSeconds: 5 };
+    expect(graphFor('MUSIC', cue)).toContain('[0:a]atrim=start=0:end=2,');
+    expect(graphFor('AMBIENCE', { ...cue, trimStartSeconds: 4 })).toContain('[0:a]atrim=start=4:end=6,');
+    expect(graphFor('MUSIC', { ...cue, trimEndSeconds: 1 })).toContain('[0:a]atrim=start=0:end=1,');
+    expect(graphFor('MUSIC', { ...cue, trimEndSeconds: 9 })).toContain('[0:a]atrim=start=0:end=2,');
+    expect(graphFor('MUSIC', { ...cue, endTimeSeconds: null })).toContain('[0:a]atrim=start=0,');
+    expect(graphFor('NARRATION', cue)).toContain('[0:a]atrim=start=0,');
+  });
+
   // --- Canonical-runtime invariant -----------------------------------------
   // "Film Blueprint runtime = Audio Blueprint runtime = final movie runtime."
   // Every one of these fixtures represents one required pure-rendering
