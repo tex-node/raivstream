@@ -115,14 +115,16 @@ describe('batched concatenation', () => {
 
 describe('score mux', () => {
   it('mixes at 30 % under narration and keeps the film length', () => {
-    const args = buildScoreMuxArgs({ hasFilmAudio: true, filmPath: 'film.mp4', scorePath: 'score.mp3', outputPath: 'out.mp4' });
+    const args = buildScoreMuxArgs({ hasFilmAudio: true, filmSeconds: 1800, filmPath: 'film.mp4', scorePath: 'score.mp3', outputPath: 'out.mp4' });
     expect(args.join(' ')).toContain('amix=inputs=2:duration=first');
     expect(args.join(' ')).toContain('[1:a]volume=0.3[m]');
+    expect(args.join(' ')).toContain('volume=2');
+    expect(args.join(' ')).toContain('-t 1800.000');
     expect(args).toContain('copy');
   });
 
   it('maps the score directly when the film has no audio', () => {
-    const args = buildScoreMuxArgs({ hasFilmAudio: false, filmPath: 'film.mp4', scorePath: 'score.mp3', outputPath: 'out.mp4' });
+    const args = buildScoreMuxArgs({ hasFilmAudio: false, filmSeconds: 1800, filmPath: 'film.mp4', scorePath: 'score.mp3', outputPath: 'out.mp4' });
     expect(args.join(' ')).toContain('-map 1:a:0');
     expect(args.join(' ')).not.toContain('amix');
     expect(args.join(' ')).toContain('-stream_loop -1');

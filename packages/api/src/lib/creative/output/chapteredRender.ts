@@ -21,7 +21,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { renderOutputDerivative, type OutputRenderDeps, type RenderScene } from './render';
+import { probeWithFfprobe, renderOutputDerivative, type OutputRenderDeps, type RenderScene } from './render';
 import { uploadBufferToR2 } from '../../r2';
 import type { OutputDerivation } from './derivation';
 import type { LongFilmChapter } from '../production/longFilm';
@@ -241,37 +241,37 @@ export async function renderChapteredDerivative(
  * ffmpeg arguments for laying the score under a finished film (2026-12-14).
  *
  * The video is always stream-copied (`-c:v copy`): the picture is already rendered and verified, and re-encoding it here
- * would both cost minutes and change the thing that was verified. With narration the score is mixed at 30 % and the film's
- * own length wins (`duration=first`); without narration it is mapped directly, looped and trimmed to the film.
+ * would both cost minutes and change the thing that was verified. Existing sound keeps its full level with the score at 30 %
+ * beneath it (`volume=2` undoes amix halving its two inputs); a silent film gets the score alone.
+ *
+ * The score loops forever, so the output is bounded by `-t` with the film's measured length. `-shortest` does not reliably
+ * stop a looped input feeding a filter graph (see render.ts). `apad` covers sound that ends before the picture does.
  */
-export function buildScoreMuxArgs(input: { hasFilmAudio: boolean; filmPath: string; scorePath: string; outputPath: string }): string[] {
-  if (input.hasFilmAudio) {
-    return [
-      '-y',
-      '-i', input.filmPath,
-      '-stream_loop', '-1',
-      '-i', input.scorePath,
-      '-filter_complex', '[1:a]volume=0.3[m];[0:a][m]amix=inputs=2:duration=first:dropout_transition=0[a]',
-      '-map', '0:v:0',
-      '-map', '[a]',
-      '-c:v', 'copy',
-      '-c:a', 'aac',
-      '-b:a', '192k',
-      '-shortest',
-      input.outputPath,
-    ];
-  }
+export function buildScoreMuxArgs(input: {
+  hasFilmAudio: boolean;
+  filmSeconds: number;
+  filmPath: string;
+  scorePath: string;
+  outputPath: string;
+}): string[] {
+  const audio = input.hasFilmAudio
+    ? [
+        '-filter_complex',
+        '[0:a]apad[f];[1:a]volume=0.3[m];[f][m]amix=inputs=2:duration=first:dropout_transition=0,volume=2,alimiter=limit=0.95:level=false[a]',
+        '-map', '0:v:0',
+        '-map', '[a]',
+      ]
+    : ['-map', '0:v:0', '-map', '1:a:0'];
   return [
     '-y',
     '-i', input.filmPath,
     '-stream_loop', '-1',
     '-i', input.scorePath,
-    '-map', '0:v:0',
-    '-map', '1:a:0',
+    ...audio,
     '-c:v', 'copy',
     '-c:a', 'aac',
     '-b:a', '192k',
-    '-shortest',
+    '-t', input.filmSeconds.toFixed(3),
     input.outputPath,
   ];
 }
@@ -286,14 +286,7 @@ function defaultMuxScore(renderDeps: OutputRenderDeps) {
         execFile('ffmpeg', args, (error) => (error ? reject(error) : resolve()));
       });
     });
-    const doProbe = renderDeps.probe ?? (async (filePath: string) => {
-      const { execFile } = await import('node:child_process');
-      const out = await new Promise<string>((resolve, reject) => {
-        execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', filePath], (error, stdout) =>
-          (error ? reject(error) : resolve(stdout)));
-      });
-      return { hasAudioStream: false, durationSeconds: Number.parseFloat(out) || null };
-    });
+    const doProbe = renderDeps.probe ?? probeWithFfprobe;
     const doUpload = renderDeps.upload ?? uploadBufferToR2;
 
     const dir = await mkdtemp(path.join(os.tmpdir(), 'raivstream-score-'));
@@ -310,12 +303,13 @@ function defaultMuxScore(renderDeps: OutputRenderDeps) {
       await writeFile(scorePath, Buffer.from(await scoreResponse.arrayBuffer()));
 
       const filmProbe = await doProbe(filmPath);
-      const before = typeof filmProbe.durationSeconds === 'number' ? filmProbe.durationSeconds : null;
-      await doFfmpeg(buildScoreMuxArgs({ hasFilmAudio: filmProbe.hasAudioStream, filmPath, scorePath, outputPath }));
+      const before = filmProbe.durationSeconds;
+      if (!before) throw new Error('The assembled film could not be measured, so its music was not added.');
+      await doFfmpeg(buildScoreMuxArgs({ hasFilmAudio: filmProbe.hasAudioStream, filmSeconds: before, filmPath, scorePath, outputPath }));
 
       const after = await doProbe(outputPath);
-      if (before !== null && typeof after.durationSeconds === 'number' && Math.abs(after.durationSeconds - before) > 0.5) {
-        throw new Error(`The scored film is ${after.durationSeconds.toFixed(2)}s but the film was ${before.toFixed(2)}s.`);
+      if (after.durationSeconds === null || Math.abs(after.durationSeconds - before) > 0.5) {
+        throw new Error(`The scored film is ${after.durationSeconds?.toFixed(2) ?? 'an unknown number of '}s but the film was ${before.toFixed(2)}s.`);
       }
 
       const uploaded = await doUpload(await readFile(outputPath), `${input.r2Prefix}/film-scored.mp4`, 'video/mp4');
@@ -340,14 +334,7 @@ function defaultConcatChapters(renderDeps: OutputRenderDeps) {
         execFile('ffmpeg', args, (error) => (error ? reject(error) : resolve()));
       });
     });
-    const doProbe = renderDeps.probe ?? (async (filePath: string) => {
-      const { execFile } = await import('node:child_process');
-      const out = await new Promise<string>((resolve, reject) => {
-        execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', filePath], (error, stdout) =>
-          (error ? reject(error) : resolve(stdout)));
-      });
-      return { hasAudioStream: false, durationSeconds: Number.parseFloat(out) || null };
-    });
+    const doProbe = renderDeps.probe ?? probeWithFfprobe;
     const doUpload = renderDeps.upload ?? uploadBufferToR2;
 
     const dir = await mkdtemp(path.join(os.tmpdir(), 'raivstream-chapters-'));
