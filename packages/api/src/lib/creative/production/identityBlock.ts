@@ -14,7 +14,7 @@
  * project type needs a character that cannot be a story character, so the smaller
  * build is also the correct one.
  */
-import type { PrismaClient } from '@raivstream/database';
+import type { Prisma, PrismaClient } from '@raivstream/database';
 import { composeIdentityBlock } from '../../story/characterIdentity';
 
 /** Max references the provider contract accepts. */
@@ -59,7 +59,26 @@ export function withIdentityBlock(prompt: string, identityBlock: string): string
 }
 
 /**
- * Resolve approved reference images for the given character names from the story store.
+ * The references that belong to one account.
+ *
+ * Ownership comes from the project behind each row, because neither create path fills the row's own
+ * `userId`; rows that were backfilled with one match on it. An empty id throws: Prisma drops an
+ * undefined condition, which would widen the filter instead of narrowing it.
+ */
+async function ownedReferences(prisma: PrismaClient, userId: string): Promise<Prisma.CharacterReferenceAssetWhereInput> {
+  if (!userId) throw new Error('REFERENCE_OWNER_REQUIRED');
+  const projects = await prisma.creativeProject.findMany({ where: { userId }, select: { id: true } });
+  return {
+    OR: [
+      { userId },
+      { character: { project: { userId } } },
+      { projectId: { in: projects.map((project) => project.id) } },
+    ],
+  };
+}
+
+/**
+ * Resolve the owner's reference images for the given character names from the story store.
  *
  * Fails open: no approved references means an empty list, which routes the still to
  * text-to-image rather than blocking production. A scene with no character must still
@@ -68,6 +87,7 @@ export function withIdentityBlock(prompt: string, identityBlock: string): string
  */
 export async function resolveCreativeReferences(
   prisma: PrismaClient,
+  userId: string,
   characters: CreativeCharacterRef[],
 ): Promise<string[]> {
   const names = characters.map((character) => character.name?.trim()).filter((name): name is string => Boolean(name));
@@ -90,7 +110,10 @@ export async function resolveCreativeReferences(
     where: {
       assetUrl: { not: null },
       status: 'READY',
-      OR: [{ character: { name: { in: wanted } } }, { characterName: { in: wanted } }],
+      AND: [
+        await ownedReferences(prisma, userId),
+        { OR: [{ character: { name: { in: wanted } } }, { characterName: { in: wanted } }] },
+      ],
     },
     orderBy: { createdAt: 'desc' },
     select: { assetUrl: true },
@@ -205,7 +228,7 @@ export async function castReferences(
  */
 export async function assertCastApproved(
   prisma: PrismaClient,
-  input: { projectId: string; characters: CreativeCharacterRef[] },
+  input: { projectId: string; userId: string; characters: CreativeCharacterRef[] },
 ): Promise<void> {
   const names = input.characters.map((character) => character.name?.trim()).filter((name): name is string => Boolean(name));
   // Logged on BOTH paths: a refusal-only log cannot distinguish "the gate never ran"
@@ -223,11 +246,16 @@ export async function assertCastApproved(
     where: {
       status: 'READY',
       assetUrl: { not: null },
-      OR: [
-        // Creative-owned: approval recorded on the asset itself.
-        { approvedAt: { not: null }, characterName: { in: names } },
-        // Story-owned: approval recorded on the character, unchanged behaviour.
-        { character: { name: { in: names }, approvedReferenceAssetId: { not: null } } },
+      AND: [
+        await ownedReferences(prisma, input.userId),
+        {
+          OR: [
+            // Creative-owned: approval recorded on the asset itself.
+            { approvedAt: { not: null }, characterName: { in: names } },
+            // Story-owned: approval recorded on the character, unchanged behaviour.
+            { character: { name: { in: names }, approvedReferenceAssetId: { not: null } } },
+          ],
+        },
       ],
     },
     select: { characterName: true, character: { select: { name: true } } },

@@ -363,7 +363,7 @@ export class ProductionPlanService {
       .filter((character) => Boolean(character?.name))
       .map((character) => ({ name: character.name as string, visualDescription: character.visualDescription ?? null }));
     try {
-      await assertCastApproved(prisma, { projectId: input.projectId, characters: castCharacters });
+      await assertCastApproved(prisma, { projectId: input.projectId, userId: input.userId, characters: castCharacters });
     } catch (error) {
       logStage(input.projectId, 'produce', 'fail', { reason: (error as Error).message.slice(0, 120) });
       throw new CreativeError('PLAN_NOT_APPROVED', (error as Error).message);
