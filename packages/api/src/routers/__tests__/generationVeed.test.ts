@@ -240,6 +240,20 @@ describe('generation.requestPictureUpload', () => {
     expect(spies.submit).not.toHaveBeenCalled();
   });
 
+  it('does not charge a retry whose photo has been deleted', async () => {
+    spies.submit.mockClear();
+    spies.deduct.mockClear();
+    send.mockImplementation(async () => { throw Object.assign(new Error('NotFound'), { $metadata: { httpStatusCode: 404 } }); });
+    const failed = { id: 'job-1', userId: 'u1', model: 'H3_MAX', status: 'FAILED', retryCount: 0, duration: 5, seedImageUrl: 'raiv-private:///generation-pictures/u1/me.png', audioUrl: null };
+    const prisma = makePrisma();
+    const updateMany = vi.fn();
+    Object.assign(prisma.generationJob, { findFirst: vi.fn(async () => failed), updateMany });
+    await expect(appRouter.createCaller(makeCtx(prisma)).generation.retry({ jobId: 'job-1' })).rejects.toThrow(/has been deleted/);
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(spies.deduct).not.toHaveBeenCalled();
+    expect(spies.submit).not.toHaveBeenCalled();
+  });
+
   it('refuses other file types and files over 10 MB', async () => {
     await expect(caller().generation.requestPictureUpload({ contentType: 'image/svg+xml' as never, fileSizeBytes: 1000 })).rejects.toThrow();
     await expect(caller().generation.requestPictureUpload({ contentType: 'image/png', fileSizeBytes: 11 * 1024 * 1024 })).rejects.toThrow();

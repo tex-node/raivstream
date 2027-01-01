@@ -850,6 +850,7 @@ Your photo and recording are stored privately. They have no public web address, 
 - Use a photo you would be comfortable posting publicly.
 - No school, uniform, name badge, house number or child in the picture.
 - Do not upload your photo to unknown "free image link" websites.
+- You can take it back. On the Avatar page, Delete all my uploads removes every photo and recording you uploaded for Avatar and AI Studio. It does not remove finished videos, pictures you added to a New film, or a copy the AI service already has.
 
 DECIDE NOW, IN WRITING (5 minutes, private)
 I am happy for my AI self to...
@@ -954,7 +955,7 @@ Use the photo you prepared in lesson 5.2. Your face should be large, well lit an
 Using an invented presenter? Make one in AI Studio: "Head and shoulders portrait of a woman in her twenties, deep brown skin, braided hair, plain green top, facing the camera, mouth closed, soft window light, plain wall." Then press Download.
 
 STEP 2. THE VOICE (5 minutes)
-Open Create, then Avatar. Press Upload a picture, or Take a photo on a phone. Then choose your recording.
+Open Create, then Avatar. Press Upload a picture, or Take a photo on a phone. Then choose your recording. To use the same photo next time, tick the sentence under it and press Save as My avatar. This is optional, only for a photo of yourself, and you can delete it whenever you like.
 
 STEP 3. CHECK, THEN PRESS (15 minutes)
 1. Wait while Raivstream measures your recording.

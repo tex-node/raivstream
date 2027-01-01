@@ -1022,6 +1022,7 @@ Your photo and recording are stored privately. They have no public web address, 
 - Use a photo you would be comfortable posting publicly.
 - No school, uniform, name badge, house number or child in the picture.
 - Do not upload your photo to unknown "free image link" websites.
+- You can take it back. On the Avatar page, Delete all my uploads removes every photo and recording you uploaded for Avatar and AI Studio. It does not remove finished videos, pictures you added to a New film, or a copy the AI service already has.
 
 #### Decide now, in writing (5 minutes, private)
 
@@ -1150,7 +1151,7 @@ Using an invented presenter? Make one in AI Studio: "Head and shoulders portrait
 
 #### Step 2. The voice (5 minutes)
 
-Open Create, then Avatar. Press Upload a picture, or Take a photo on a phone. Then choose your recording.
+Open Create, then Avatar. Press Upload a picture, or Take a photo on a phone. Then choose your recording. To use the same photo next time, tick the sentence under it and press Save as My avatar. This is optional, only for a photo of yourself, and you can delete it whenever you like.
 
 #### Step 3. Check, then press (15 minutes)
 

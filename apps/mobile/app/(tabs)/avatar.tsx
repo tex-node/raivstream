@@ -97,6 +97,50 @@ export default function AvatarScreen() {
   const requestUpload = trpc.generation.requestAudioUpload.useMutation();
   const requestPicture = trpc.generation.requestPictureUpload.useMutation();
 
+  const utils = trpc.useUtils();
+  const refreshSaved = () => utils.savedAvatar.list.invalidate();
+  // A preview link lasts 10 minutes, so an open screen fetches new ones before that.
+  const saved = trpc.savedAvatar.list.useQuery(undefined, { enabled: Boolean(isSignedIn), retry: false, refetchInterval: 8 * 60_000 });
+  const savePhoto = trpc.savedAvatar.save.useMutation({ onSettled: refreshSaved, onError: (err) => setError(err.message) });
+  const deletePhoto = trpc.savedAvatar.delete.useMutation({ onSettled: refreshSaved, onError: (err) => setError(err.message) });
+  const deleteAll = trpc.savedAvatar.deleteAllUploads.useMutation({ onSettled: refreshSaved, onError: (err) => setError(err.message) });
+  const savedBusy = savePhoto.isPending || deletePhoto.isPending || deleteAll.isPending;
+  // Agreement belongs to one photo, so choosing another picture asks again.
+  const [agreedTo, setAgreedTo] = useState<string | null>(null);
+  const savedPhotos = saved.data?.avatars ?? [];
+  const chosenSaved = savedPhotos.find((photo) => photo.pictureRef === imageUrl);
+  const pictureUri = localPicture?.ref === imageUrl ? localPicture.uri : chosenSaved ? chosenSaved.previewUrl : imageUrl;
+  const canOfferSave = Boolean(saved.data) && localPicture?.ref === imageUrl && !chosenSaved && savedPhotos.length < (saved.data?.max ?? 0);
+
+  const confirmDeletePhoto = (photo: { id: string; pictureRef: string }) =>
+    Alert.alert('Delete this photo?', 'This cannot be undone. Finished videos are not deleted.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => deletePhoto.mutate({ id: photo.id }, {
+          onSuccess: () => setImageUrl((current) => (current === photo.pictureRef ? '' : current)),
+        }),
+      },
+    ]);
+  const confirmDeleteAll = () =>
+    Alert.alert('Delete all your uploads?', 'This deletes every photo and recording you uploaded for Avatar and AI Studio. It cannot be undone. Finished videos and pictures added to a New film are not deleted.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete all',
+        style: 'destructive',
+        onPress: () => deleteAll.mutate(undefined, {
+          onSuccess: () => {
+            setImageUrl((current) => (current.startsWith('raiv-private:') ? '' : current));
+            setLocalPicture(null);
+            setAudioUrl('');
+            setAudioName(null);
+            Alert.alert('Your photos and recordings are deleted.');
+          },
+        }),
+      },
+    ]);
+
   const createJob = trpc.generation.create.useMutation({
     onSuccess: (job) => {
       setActiveJobId(job.id);
@@ -244,8 +288,33 @@ export default function AvatarScreen() {
       </Text>
 
       <Text style={styles.label}>Presenter Picture</Text>
-      {imageUrl ? (
-        <Image source={{ uri: localPicture?.ref === imageUrl ? localPicture.uri : imageUrl }} style={styles.picture} resizeMode="contain" accessibilityLabel="The picture you chose" />
+      {savedPhotos.length > 0 && (
+        <>
+          <Text style={styles.hint}>My avatar</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.savedRow}>
+            {savedPhotos.map((photo, index) => (
+              <View key={photo.id} style={styles.savedItem}>
+                <TouchableOpacity
+                  onPress={() => setImageUrl(photo.pictureRef)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Use saved photo ${index + 1}`}
+                  accessibilityState={{ selected: photo.pictureRef === imageUrl }}
+                  style={[styles.savedPhoto, photo.pictureRef === imageUrl && styles.pillSelected]}
+                >
+                  {photo.previewUrl
+                    ? <Image source={{ uri: photo.previewUrl }} style={styles.savedImage} />
+                    : <Text style={styles.pillText}>Photo {index + 1}</Text>}
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => confirmDeletePhoto(photo)} disabled={savedBusy} accessibilityRole="button" accessibilityLabel={`Delete saved photo ${index + 1}`}>
+                  <Text style={styles.hint}>Delete</Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+          </ScrollView>
+        </>
+      )}
+      {imageUrl && pictureUri ? (
+        <Image source={{ uri: pictureUri }} style={styles.picture} resizeMode="contain" accessibilityLabel="The picture you chose" />
       ) : null}
       <View style={styles.pillRow}>
         <TouchableOpacity style={[styles.secondaryButton, styles.pictureButton]} onPress={() => pickPicture('camera')} disabled={pictureUploading}>
@@ -255,12 +324,32 @@ export default function AvatarScreen() {
           <Text style={styles.secondaryButtonText}>{imageUrl ? 'Change Picture' : 'Choose a Picture'}</Text>
         </TouchableOpacity>
       </View>
+      {canOfferSave && (
+        <>
+          <TouchableOpacity style={styles.consentRow} onPress={() => setAgreedTo(agreedTo === imageUrl ? null : imageUrl)}>
+            <View style={[styles.checkbox, agreedTo === imageUrl && styles.checkboxChecked]}>
+              {agreedTo === imageUrl && <Text style={styles.checkmark}>✓</Text>}
+            </View>
+            <Text style={styles.consentText}>{saved.data?.consentText}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.secondaryButton, styles.savedRow, agreedTo !== imageUrl && styles.primaryButtonDisabled]}
+            disabled={agreedTo !== imageUrl || savedBusy}
+            onPress={() => savePhoto.mutate({ pictureRef: imageUrl, consentText: saved.data!.consentText })}
+          >
+            <Text style={styles.secondaryButtonText}>{savePhoto.isPending ? 'Saving…' : 'Save as My avatar'}</Text>
+          </TouchableOpacity>
+        </>
+      )}
+      <TouchableOpacity onPress={confirmDeleteAll} disabled={savedBusy}>
+        <Text style={styles.hint}>{deleteAll.isPending ? 'Deleting…' : 'Delete all my uploads'}</Text>
+      </TouchableOpacity>
       <TouchableOpacity onPress={() => setShowLink(!showLink)}>
         <Text style={styles.hint}>{showLink ? 'Hide the link box' : 'Or paste a link to a picture'}</Text>
       </TouchableOpacity>
       {showLink && (
         <TextInput
-          value={localPicture?.ref === imageUrl ? '' : imageUrl}
+          value={imageUrl.startsWith('raiv-private:') ? '' : imageUrl}
           onChangeText={setImageUrl}
           placeholder="https://example.com/presenter.jpg"
           placeholderTextColor="rgba(255,255,255,0.35)"
@@ -382,6 +471,19 @@ const styles = StyleSheet.create({
   },
   picture: { width: '100%', height: 200, marginBottom: 10 },
   pictureButton: { flex: 1 },
+  savedRow: { marginVertical: 8 },
+  savedItem: { width: 80, marginRight: 12, alignItems: 'center' },
+  savedPhoto: {
+    width: 80,
+    height: 80,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.12)',
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  savedImage: { width: '100%', height: '100%' },
   hint: { color: 'rgba(255,255,255,0.35)', fontSize: 11, marginTop: 6 },
   secondaryButton: {
     backgroundColor: '#15151f',

@@ -72,7 +72,7 @@ async function assertOwnMedia(userId: string, ...refs: Array<string | undefined>
     throw new TRPCError({ code: 'BAD_REQUEST', message: 'That file is larger than 10 MB. Please upload a smaller one.' });
   }
   if (results.includes('missing')) {
-    throw new TRPCError({ code: 'BAD_REQUEST', message: 'That upload did not finish. Please upload the file again.' });
+    throw new TRPCError({ code: 'BAD_REQUEST', message: 'That upload did not finish or has been deleted. Please upload the file again.' });
   }
 }
 
@@ -810,6 +810,8 @@ export const generationRouter = router({
       }
 
       const meta = MODEL_META[job.model as SupportedModel];
+      // The person may have deleted the photo or recording since, so look before charging again.
+      await assertOwnMedia(ctx.user.id, job.seedImageUrl ?? undefined, job.audioUrl ?? undefined);
       // A retry is priced like the first attempt: per second for clips and avatars, never the flat rate.
       const billing = perSecondBilling({
         model: job.model,

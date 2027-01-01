@@ -132,6 +132,8 @@ describe('every control the lessons name exists', () => {
     ['Animate this', 'Animate this', 'apps/web/src/app/generate/page.tsx'],
     ['Upload a picture', 'Upload a picture', 'apps/web/src/components/media/PicturePicker.tsx'],
     ['Take a photo', 'Take a photo', 'apps/web/src/components/media/PicturePicker.tsx'],
+    ['Delete all my uploads', 'Delete all my uploads', 'apps/web/src/components/media/MyAvatar.tsx'],
+    ['Save as My avatar', 'Save as My avatar', 'apps/web/src/components/media/MyAvatar.tsx'],
     ['Publish to Feed', 'Publish to Feed', 'apps/web/src/components/creative/FilmActions.tsx'],
     ['consent sentence', 'I confirm I have the rights and consent', 'apps/web/src/app/avatar/page.tsx'],
   ])('%s', (taught, marker, file) => {

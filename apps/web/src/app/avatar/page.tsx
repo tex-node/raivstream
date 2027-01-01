@@ -19,6 +19,7 @@ import { generateFormShape, canSubmitGenerateForm } from '@/lib/generateFormShap
 import { useUser } from '@/lib/auth';
 import { downloadFile } from '@/lib/downloadFile';
 import { useAvatarQuote } from '@/lib/useAvatarQuote';
+import { MyAvatar } from '@/components/media/MyAvatar';
 import { PicturePicker } from '@/components/media/PicturePicker';
 import { isPrivateUpload } from '@/lib/usePictureUpload';
 import { PublishModal } from '@/components/media/PublishModal';
@@ -180,6 +181,14 @@ export default function AvatarPage() {
               Presenter picture
               <span className="ml-1 normal-case text-[var(--noc-magenta)]">* required</span>
             </span>
+            {isSignedIn && (
+              <MyAvatar
+                value={imageUrl}
+                onChange={setImageUrl}
+                canSave
+                onDeletedAll={() => { if (isPrivateUpload(audioUrl)) setAudioUrl(''); }}
+              />
+            )}
             <PicturePicker value={imageUrl} onChange={setImageUrl} onUploadingChange={setPictureUploading} camera="user" />
 
             <label className="mb-2 mt-5 block text-xs font-medium uppercase tracking-wider text-[var(--noc-t5)]">

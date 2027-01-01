@@ -46,6 +46,7 @@ packages/api/src/lib/promptModeration.ts — moderatePrompt() — Layer 1: regex
 packages/api/src/lib/contentScanner.ts   — scanAndUpdateVideo() — OpenAI omni-moderation-latest image scan, fire-and-forget
 packages/api/src/lib/r2.ts            — uploadBufferToR2(), mirrorUrlToR2() — server-side R2 uploads for AI generation output
 packages/api/src/lib/privateMedia.ts   - personal uploads (own photos, recordings, New film pictures): private bucket, stored as raiv-private:/// references; call openPrivateMedia() just before a provider or safety check fetches one
+packages/api/src/routers/savedAvatar.ts - "My avatar": saved private photos with consent record, plus delete-all for a person's own uploads; UI in components/media/MyAvatar.tsx and the mobile Avatar tab
 packages/api/src/lib/analytics.ts     - first-party event tracking for Story Playground funnel and feedback
 packages/api/src/lib/academyTemplates.ts - reusable Academy filmmaking course and rubric templates
 packages/api/src/lib/creative/production/pricing.ts - prices each New film picture and clip; shared by the charge, run ceiling and shown price
