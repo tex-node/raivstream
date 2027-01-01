@@ -24,7 +24,7 @@ import { moderatePrompt, moderationRejectMessage } from '../lib/promptModeration
 import { scanAndUpdateVideo } from '../lib/contentScanner';
 import { estimateModelCreditCost, estimatePerSecondCosts, modelCreditsPerSecond, PER_SECOND_DEFAULT_SECONDS, VEED_RENDER_RESOLUTION } from '../lib/generationCost';
 import { randomUUID } from 'node:crypto';
-import { createPrivateUpload, openPrivateMedia, ownsPersonalUpload, personalUploadKey, PrivateStorageNotConfiguredError } from '../lib/privateMedia';
+import { checkPersonalUpload, createPrivateUpload, MAX_PERSONAL_UPLOAD_BYTES, openPrivateMedia, ownsPersonalUpload, personalUploadKey, PrivateStorageNotConfiguredError } from '../lib/privateMedia';
 import {
   gateVeedFabricInputs,
   hashUrl,
@@ -63,9 +63,16 @@ const refundKey  = (jobId: string, attempt: number) => `gen:refund:${jobId}:${at
 const reserveKey = (jobId: string, attempt: number) => `reserve:${jobId}:${attempt}`;
 
 /** Refuses a private reference to somebody else's photo or recording. */
-function assertOwnMedia(userId: string, ...refs: Array<string | undefined>): void {
+async function assertOwnMedia(userId: string, ...refs: Array<string | undefined>): Promise<void> {
   if (!refs.every((ref) => ownsPersonalUpload(ref, userId))) {
     throw new TRPCError({ code: 'FORBIDDEN', message: 'That photo or recording is not yours. Please upload your own.' });
+  }
+  const results = await Promise.all(refs.map((ref) => checkPersonalUpload(ref)));
+  if (results.includes('too-large')) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: 'That file is larger than 10 MB. Please upload a smaller one.' });
+  }
+  if (results.includes('missing')) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: 'That upload did not finish. Please upload the file again.' });
   }
 }
 
@@ -294,7 +301,7 @@ export const generationRouter = router({
     .input(z.object({
       filename: z.string().min(1).max(200),
       contentType: z.string().max(100),
-      fileSizeBytes: z.number().positive().max(10 * 1024 * 1024),
+      fileSizeBytes: z.number().positive().max(MAX_PERSONAL_UPLOAD_BYTES),
     }))
     .mutation(async ({ ctx, input }) => {
       const ext = (input.filename.split('.').pop() ?? '').toLowerCase();
@@ -318,7 +325,7 @@ export const generationRouter = router({
   requestPictureUpload: protectedProcedure
     .input(z.object({
       contentType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
-      fileSizeBytes: z.number().positive().max(10 * 1024 * 1024),
+      fileSizeBytes: z.number().positive().max(MAX_PERSONAL_UPLOAD_BYTES),
     }))
     .mutation(async ({ ctx, input }) => {
       const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[input.contentType];
@@ -335,7 +342,7 @@ export const generationRouter = router({
   avatarQuote: protectedProcedure
     .input(z.object({ audioUrl: z.string().url() }))
     .query(async ({ ctx, input }) => {
-      assertOwnMedia(ctx.user.id, input.audioUrl);
+      await assertOwnMedia(ctx.user.id, input.audioUrl);
       const seconds = await measureVeedAudioSeconds(input.audioUrl);
       if (seconds === null) throw new TRPCError({ code: 'BAD_REQUEST', message: AUDIO_LENGTH_UNREADABLE });
       if (seconds > VEED_MAX_AUDIO_SECONDS) {
@@ -379,7 +386,7 @@ export const generationRouter = router({
       acceptedCredits: z.number().int().positive().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
-      assertOwnMedia(ctx.user.id, input.seedImageUrl, input.audioUrl);
+      await assertOwnMedia(ctx.user.id, input.seedImageUrl, input.audioUrl);
       // Check model availability
       const meta = MODEL_META[input.model as SupportedModel];
       if (meta.badge === 'coming-soon') {

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { DeleteObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import * as creditsModule from '../../lib/credits';
 import * as generatorsModule from '../../lib/generators';
 import { __setVeedGateDepsForTests } from '../../lib/veedFabricSafety';
@@ -163,7 +164,10 @@ describe('generation.create — VEED Fabric wiring', () => {
 });
 
 describe('generation.requestPictureUpload', () => {
+  const send = vi.fn();
   beforeEach(() => {
+    send.mockReset().mockImplementation(async () => ({ ContentLength: 1000 }));
+    vi.spyOn(S3Client.prototype, 'send').mockImplementation(send);
     for (const [name, value] of Object.entries({
       R2_ENDPOINT: 'https://account.r2.cloudflarestorage.com', R2_ACCESS_KEY_ID: 'test', R2_SECRET_ACCESS_KEY: 'test', R2_BUCKET_NAME: 'bucket', R2_PRIVATE_BUCKET_NAME: 'private-bucket', R2_PUBLIC_URL: 'https://cdn.test',
     })) vi.stubEnv(name, value);
@@ -216,6 +220,23 @@ describe('generation.requestPictureUpload', () => {
     await expect(caller().generation.avatarQuote({ audioUrl: theirs })).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(caller().generation.create({ model: 'VEED_FABRIC', seedImageUrl: IMAGE, audioUrl: theirs, consent: true })).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(caller().generation.create({ model: 'H3_MAX', prompt: 'she waves', seedImageUrl: 'raiv-private:///creative-projects/p9/sources/a.png' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(spies.submit).not.toHaveBeenCalled();
+  });
+
+  it('checks the file that arrived, not the size that was claimed, before any charge', async () => {
+    spies.submit.mockClear();
+    spies.deduct.mockClear();
+    const mine = 'raiv-private:///generation-pictures/u1/me.png';
+    const animate = () => caller().generation.create({ model: 'H3_MAX', prompt: 'she waves', seedImageUrl: mine });
+
+    send.mockImplementation(async () => ({ ContentLength: 10 * 1024 * 1024 + 1 }));
+    await expect(animate()).rejects.toThrow(/larger than 10 MB/);
+    expect(send.mock.calls.map(([command]) => command.constructor)).toEqual([HeadObjectCommand, DeleteObjectCommand]);
+    await expect(caller().generation.avatarQuote({ audioUrl: 'raiv-private:///avatar-audio/u1/me.mp3' })).rejects.toThrow(/larger than 10 MB/);
+
+    send.mockImplementation(async () => { throw Object.assign(new Error('NotFound'), { $metadata: { httpStatusCode: 404 } }); });
+    await expect(animate()).rejects.toThrow(/did not finish/);
+    expect(spies.deduct).not.toHaveBeenCalled();
     expect(spies.submit).not.toHaveBeenCalled();
   });
 
