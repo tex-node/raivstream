@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { routeProduction } from '../capabilityRouter';
+import * as longFilm from '../longFilm';
 import { buildLongFilmPlan } from '../longFilm';
 import { repeatedScenes, scriptScenes, writeFilmScript, type ScriptWriter } from '../longFilmScript';
 import { approveLongFilmScript, editLongFilmScene, getLongFilmScript, writeLongFilmScript } from '../longFilmScriptService';
@@ -320,4 +323,14 @@ describe('approving before paying', () => {
     await expect(getLongFilmScript(prisma, { projectId: 'p1', userId: 'u2' })).rejects.toMatchObject({ code: 'PROJECT_NOT_FOUND' });
     expect(Object.keys(script.chapters[0]!.scenes[0]!).sort()).toEqual(['happens', 'index', 'leadsTo', 'narration', 'people', 'place', 'time', 'title']);
   });
+});
+
+/**
+ * #532 adds `planLongFilm`, which prices a film from the live rates. Git merges the two without a conflict on the line that
+ * matters, so this fails as soon as that function exists and the script is still priced the old way.
+ */
+it('prices the script from the live rates as soon as they are available', () => {
+  const source = readFileSync(join(__dirname, '../longFilmScriptService.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const planner = 'planLongFilm' in longFilm ? 'planLongFilm' : 'buildLongFilmPlan';
+  expect([...source.matchAll(/\b(planLongFilm|buildLongFilmPlan)\(/g)].map((call) => call[1])).toEqual([planner]);
 });
