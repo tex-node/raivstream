@@ -87,6 +87,8 @@ export interface CreativeProductionPlanState {
    * resumes instead of re-rendering (and never re-paying for) chapters that are already done.
    */
   chapterFilmUrls?: Record<string, string>;
+  /** The approved long-film script this plan was made from, so restarting the same film keeps what is already finished. */
+  scriptVersion?: number;
   /** Background score for the film, if one has been generated. Muxed under narration at assembly. */
   scoreUrl?: string;
 }

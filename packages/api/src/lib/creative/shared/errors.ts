@@ -23,6 +23,8 @@ export type CreativeErrorCode =
   | 'LEGACY_BRIDGE_CONFLICT'
   | 'PLAN_NOT_APPROVED'
   | 'CONTENT_REJECTED'
+  // A long film's script could not be written; nothing was charged.
+  | 'SCRIPT_UNAVAILABLE'
   | 'MISSING_SOURCE'
   | 'UNSUPPORTED_SOURCE_OPERATION'
   // A paid provider action whose FeatureCreditRate is missing or inactive: fail closed rather than run it free (2026-12-14).

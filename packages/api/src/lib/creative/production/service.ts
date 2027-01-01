@@ -14,7 +14,8 @@ import { isCreativePreviewEnabled, isCreativeProductionEnabled } from '../featur
 import { CreativeError } from '../shared/errors';
 import type { CreativeBibleState, CreativeProjectType } from '../shared/types';
 import { buildCreativePlan, type CreativeProductionPlanState, type CreativeSourceReference } from './plan';
-import { buildLongFilmPlan, type LongFilmPlan } from './longFilm';
+import type { LongFilmPlan } from './longFilm';
+import { approvedLongFilm, markLongFilmStarted } from './longFilmScriptService';
 import { CREATIVE_NARRATION_FEATURE_KEY, STORY_AUDIO_GENERATION_FEATURE_KEY, deductCredits, refundCredits, resolveFeatureCreditRate } from '../../credits';
 import { creditKeys } from '../../credits/idempotencyKeys';
 import { generateMusic, geminiApiKey, isLyriaMusicEnabled } from '../../generators/lyriaMusic';
@@ -437,60 +438,38 @@ export class ProductionPlanService {
   }
 
   /**
-   * Start a long film (10.1 launch, 2026-12-13).
+   * Start a long film from its approved script.
    *
-   * The price page is the review: the creator has seen running time, chapters, credits and naira, and pressing Start is their
-   * approval — so this persists the long-film plan (chapters included) and moves the project straight to APPROVED instead of
-   * the usual PREVIEW step. That is a deliberate exception, not an oversight: preview/approval exists to gate spend on a plan
-   * the creator has not seen, and here they have seen exactly what they are buying.
+   * The creator has read every scene and agreed to the price, so this is the approval step and the project moves straight to
+   * APPROVED. An unapproved or changed script, or a higher price, is refused before anything is written or charged.
    *
-   * Charging stays where it already is: each scene's image and video are deducted atomically as they are generated, and the
-   * plan's ceiling becomes the run's ceiling, so a chapter cannot spend beyond the price that was shown.
+   * Charging stays where it already is: each scene's image and video are deducted as they are generated, and the plan's
+   * ceiling becomes the run's ceiling, so the run cannot spend beyond the price that was shown.
    */
   async startLongFilm(
     prisma: PrismaClient,
-    input: { projectId: string; userId: string; targetSeconds: number },
+    input: { projectId: string; userId: string; scriptVersion: number },
     deps: { enqueue?: (job: { projectId: string; runId: string }) => Promise<void> } = {},
   ): Promise<{ started: boolean; runId: string | null; reason?: string; film: LongFilmPlan }> {
-    if (!isCreativePreviewEnabled()) throw new CreativeError('CREATIVE_DISABLED', 'Raivstream 5.0 preview is not enabled.');
+    const film = await approvedLongFilm(prisma, { ...input, version: input.scriptVersion });
+    const plan = film.plan as CreativeProductionPlanState;
     const project = await prisma.creativeProject.findFirst({
       where: { id: input.projectId, userId: input.userId },
-      include: { brief: true, bible: true, productionPlan: true },
+      include: { bible: true, productionPlan: true },
     });
     if (!project) throw new CreativeError('PROJECT_NOT_FOUND', 'Creative project not found.');
 
-    const brief = {
-      originalIntent: project.brief?.originalIntent ?? '',
-      refinedIntent: project.brief?.refinedIntent ?? undefined,
-      objective: project.brief?.objective ?? undefined,
-      audience: project.brief?.audience ?? undefined,
-      format: project.brief?.format ?? undefined,
-      durationSeconds: project.brief?.durationSeconds ?? undefined,
-      genre: project.brief?.genre ?? undefined,
-      tone: project.brief?.tone ?? undefined,
-      theme: project.brief?.theme ?? undefined,
-      setting: project.brief?.setting ?? undefined,
-    };
-    const bible = project.bible as unknown as CreativeBibleState | null;
+    // A film being made right now reads the stored plan, so leave that plan alone until it has finished.
+    const active = await prisma.creativeProductionRun.findFirst({ where: { projectId: project.id, status: 'RUNNING' }, select: { id: true } });
+    if (active) return { started: false, runId: active.id, reason: 'already_running', film };
 
-    const film = buildLongFilmPlan({
-      projectType: project.projectType,
-      targetSeconds: input.targetSeconds,
-      brief,
-      bible,
-    });
-    if (!film.plan) throw new CreativeError('PLAN_NOT_APPROVED', film.blocked ?? 'The long film could not be planned.');
-
-    const preview = buildPreview(film.plan, bible);
-    if (project.productionPlan) {
-      await prisma.creativeProductionPlan.update({
-        where: { id: project.productionPlan.id },
-        data: { version: film.plan.version, plan: film.plan as never, preview: preview as never },
-      });
-    } else {
-      await prisma.creativeProductionPlan.create({
-        data: { projectId: project.id, version: film.plan.version, plan: film.plan as never, preview: preview as never },
-      });
+    // Restarting a film that stopped part-way keeps its plan, which holds the chapters and narration already paid for.
+    const stored = project.productionPlan?.plan as unknown as CreativeProductionPlanState | undefined;
+    if (stored?.scriptVersion !== input.scriptVersion) {
+      const preview = buildPreview(plan, project.bible as unknown as CreativeBibleState | null);
+      const version = (project.productionPlan?.version ?? 0) + 1;
+      const data = { version, plan: { ...plan, version } as never, preview: preview as never };
+      await prisma.creativeProductionPlan.upsert({ where: { projectId: project.id }, update: data, create: { projectId: project.id, ...data } });
     }
     await prisma.creativeProject.update({ where: { id: project.id }, data: { status: 'APPROVED' as never } });
 
@@ -499,6 +478,7 @@ export class ProductionPlanService {
       { projectId: input.projectId, userId: input.userId, creditCeiling: film.creditCeiling },
       deps,
     );
+    if (produced.started) await markLongFilmStarted(prisma, { projectId: project.id, version: input.scriptVersion });
     return { started: produced.started, runId: produced.runId ?? null, reason: produced.reason, film };
   }
 
@@ -683,7 +663,10 @@ export class ProductionPlanService {
     if (!project) throw new CreativeError('PROJECT_NOT_FOUND', 'Creative project not found.');
     const plan = project.productionPlan?.plan as unknown as CreativeProductionPlanState | undefined;
     const bible = project.bible as unknown as CreativeBibleState | null;
-    const assets = (await prisma.creativeProducedAsset.findMany({ where: { projectId: project.id }, orderBy: { createdAt: 'asc' } })) as unknown as Array<{ id: string; sceneId: string; shotId: string | null; kind: string; status: string; assetUrl: string | null; thumbnailUrl: string | null; errorMessage: string | null }>;
+    const produced = (await prisma.creativeProducedAsset.findMany({ where: { projectId: project.id }, orderBy: { createdAt: 'asc' } })) as unknown as Array<{ id: string; sceneId: string; shotId: string | null; kind: string; status: string; assetUrl: string | null; thumbnailUrl: string | null; errorMessage: string | null }>;
+    // A project can hold an earlier film's scenes too; progress is about the film being made now.
+    const planned = plan ? new Set(plan.scenes.map((scene) => scene.sceneId)) : null;
+    const assets = planned ? produced.filter((asset) => planned.has(asset.sceneId)) : produced;
     const ready = assets.filter((a) => a.status === 'READY').length;
     const failed = assets.filter((a) => a.status === 'FAILED').length;
     const generating = assets.filter((a) => a.status === 'GENERATING' || a.status === 'QUEUED').length;

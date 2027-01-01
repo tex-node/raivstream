@@ -21,6 +21,7 @@ export const EXPENSIVE_PROCEDURES: ReadonlySet<string> = new Set([
   'story.requestStoryVideoExport',
   'director.compose',
   'creative.production.produce',
+  'creative.production.writeLongFilmScript',
   'creative.review.run',
 ]);
 

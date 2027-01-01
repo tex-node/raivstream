@@ -2487,6 +2487,7 @@ model CreativeProject {
   bible                CreativeBible?
   memories             CreativeMemory[]
   productionPlan       CreativeProductionPlan?
+  longFilmScript       LongFilmScript?
   producedAssets       CreativeProducedAsset[]
   productionRuns       CreativeProductionRun[]
   versions             CreativeVersion[]
@@ -2618,6 +2619,24 @@ model CreativeProductionPlan {
   updatedAt DateTime       @updatedAt
 
   @@map("creative_production_plans")
+}
+
+/// A long film's script, read and approved before anything is charged. It becomes a production plan only when started.
+model LongFilmScript {
+  id              String          @id @default(cuid())
+  projectId       String          @unique
+  project         CreativeProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// Goes up with every rewrite or edit, which also clears the approval.
+  version         Int             @default(1)
+  targetSeconds   Int
+  script          Json
+  approvedAt      DateTime?
+  approvedCredits Int?
+  startedAt       DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@map("long_film_scripts")
 }
 
 model CreativeProducedAsset {
