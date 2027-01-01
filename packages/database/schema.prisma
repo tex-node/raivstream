@@ -381,6 +381,7 @@ model User {
   subscriptions      Subscription[]
   refreshTokens      RefreshToken[]
   generationJobs     GenerationJob[]
+  savedAvatars       SavedAvatar[]
   movieRenderJobs    MovieRenderJob[]
   audioAssets        AudioAsset[]
   organizationMemberships OrganizationMember[]
@@ -930,6 +931,20 @@ model GenerationJob {
   @@index([status, retryCount])
   @@index([errorCode])
   @@map("generation_jobs")
+}
+
+/// A person's own photo, kept to reuse, with the words they agreed to. Deleting it deletes the photo.
+model SavedAvatar {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pictureRef  String   @unique // private reference (lib/privateMedia), never an address
+  consentText String
+  consentAt   DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("saved_avatars")
 }
 
 model StoryProject {

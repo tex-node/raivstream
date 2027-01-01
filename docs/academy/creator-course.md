@@ -508,12 +508,11 @@ A short story you know well: something that happened to you, or one you were tol
 
 Hand in a finished advert of about 15 seconds with a hook, a benefit and a call to action.
 
-In the notes box, paste:
+Choose your advert under Your video. In the notes box, paste:
 
-1. A link where your instructor can watch the advert (a Raivstream video link, or a share link from your phone or drive).
-2. Your final Hook, Benefit and CTA.
-3. The three hooks you wrote, and why you chose one.
-4. Say whether the product is real or invented. If it belongs to someone else, confirm that they agreed.
+1. Your final Hook, Benefit and CTA.
+2. The three hooks you wrote, and why you chose one.
+3. Say whether the product is real or invented. If it belongs to someone else, confirm that they agreed.
 
 | Marked on | Points | What we look for |
 |---|---:|---|
@@ -735,11 +734,10 @@ Finish Assignment 3: your story film or Storybook, with a short note about one c
 
 Hand in a short story of four to six scenes as a film or a Storybook.
 
-Attach your Story Playground project. In the notes box, paste:
+Attach your Story Playground project. If you built the film, choose it under Your video too. A Storybook on its own can still earn full marks. In the notes box, paste:
 
-1. A link to the film, if you built one. A Storybook on its own can still earn full marks.
-2. Each scene's job, one line each.
-3. One choice you made about a shot, light, sound or pace, and what you wanted us to feel.
+1. Each scene's job, one line each.
+2. One choice you made about a shot, light, sound or pace, and what you wanted us to feel.
 
 | Marked on | Points | What we look for |
 |---|---:|---|
@@ -929,7 +927,7 @@ On the video or in the description, write what is true:
 
 #### Step 4. Upload (7 minutes)
 
-Open Create, then Upload a video. It should be upright and 15 to 60 seconds long. Add a title and a description with your label. Publishing puts it where other people can see it, so watch it once more first. If you would rather not publish, hand in a private share link instead.
+Open Create, then Upload a video. It should be upright and 15 to 60 seconds long. Add a title and a description with your label. Publishing puts it where other people can see it, so watch it once more first. If you would rather keep it out of the feed, untick Public. You can still hand it in, and only your class teachers will see it there.
 
 #### A good title
 
@@ -970,12 +968,11 @@ You never have to use your own face in this course. If you prefer, you can use a
 
 Hand in a 20 to 30 second UGC video about something you really use, with real proof and an honest label.
 
-In the notes box, paste:
+Choose your video under Your video. If you edited it on your phone, upload it first. In the notes box, paste:
 
-1. A link where your instructor can watch the video.
-2. Your five lines: hook, moment, proof, honest note, next step.
-3. Which shots you filmed and which were made with AI.
-4. Your label, exactly as viewers see it.
+1. Your five lines: hook, moment, proof, honest note, next step.
+2. Which shots you filmed and which were made with AI.
+3. Your label, exactly as viewers see it.
 
 | Marked on | Points | What we look for |
 |---|---:|---|
@@ -1022,6 +1019,7 @@ Your photo and recording are stored privately. They have no public web address, 
 - Use a photo you would be comfortable posting publicly.
 - No school, uniform, name badge, house number or child in the picture.
 - Do not upload your photo to unknown "free image link" websites.
+- You can take it back. On the Avatar page, Delete all my uploads removes every photo and recording you uploaded for Avatar and AI Studio. It does not remove finished videos, pictures you added to a New film, or a copy the AI service already has.
 
 #### Decide now, in writing (5 minutes, private)
 
@@ -1150,7 +1148,7 @@ Using an invented presenter? Make one in AI Studio: "Head and shoulders portrait
 
 #### Step 2. The voice (5 minutes)
 
-Open Create, then Avatar. Press Upload a picture, or Take a photo on a phone. Then choose your recording.
+Open Create, then Avatar. Press Upload a picture, or Take a photo on a phone. Then choose your recording. To use the same photo next time, tick the sentence under it and press Save as My avatar. This is optional, only for a photo of yourself, and you can delete it whenever you like.
 
 #### Step 3. Check, then press (15 minutes)
 
@@ -1222,12 +1220,11 @@ Five classes ago you had an idea. Now you can shape it into beats, describe it s
 
 Hand in a talking avatar or a short film featuring you, or an invented presenter, with a script, a label and a reflection.
 
-In the notes box, paste:
+Choose your avatar or film under Your video. You do not need to publish it. In the notes box, paste:
 
-1. A link where your instructor can watch it. A private link is fine.
-2. Your script.
-3. Your label, for example "This is me, made with AI".
-4. A short reflection of about 100 words: what looks like you, what does not, and one rule you will keep for your AI self.
+1. Your script.
+2. Your label, for example "This is me, made with AI".
+3. A short reflection of about 100 words: what looks like you, what does not, and one rule you will keep for your AI self.
 
 If you used an invented presenter, reflect on how you made her believable. The marks are the same.
 

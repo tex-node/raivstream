@@ -789,7 +789,7 @@ On the video or in the description, write what is true:
 - "Gifted by..." or "Ad", if it was.
 
 STEP 4. UPLOAD (7 minutes)
-Open Create, then Upload a video. It should be upright and 15 to 60 seconds long. Add a title and a description with your label. Publishing puts it where other people can see it, so watch it once more first. If you would rather not publish, hand in a private share link instead.
+Open Create, then Upload a video. It should be upright and 15 to 60 seconds long. Add a title and a description with your label. Publishing puts it where other people can see it, so watch it once more first. If you would rather keep it out of the feed, untick Public. You can still hand it in, and only your class teachers will see it there.
 
 A GOOD TITLE
 Say what she will find out: "Did my lunch boxes survive the bus?" is better than "Meal prep vlog".
@@ -850,6 +850,7 @@ Your photo and recording are stored privately. They have no public web address, 
 - Use a photo you would be comfortable posting publicly.
 - No school, uniform, name badge, house number or child in the picture.
 - Do not upload your photo to unknown "free image link" websites.
+- You can take it back. On the Avatar page, Delete all my uploads removes every photo and recording you uploaded for Avatar and AI Studio. It does not remove finished videos, pictures you added to a New film, or a copy the AI service already has.
 
 DECIDE NOW, IN WRITING (5 minutes, private)
 I am happy for my AI self to...
@@ -954,7 +955,7 @@ Use the photo you prepared in lesson 5.2. Your face should be large, well lit an
 Using an invented presenter? Make one in AI Studio: "Head and shoulders portrait of a woman in her twenties, deep brown skin, braided hair, plain green top, facing the camera, mouth closed, soft window light, plain wall." Then press Download.
 
 STEP 2. THE VOICE (5 minutes)
-Open Create, then Avatar. Press Upload a picture, or Take a photo on a phone. Then choose your recording.
+Open Create, then Avatar. Press Upload a picture, or Take a photo on a phone. Then choose your recording. To use the same photo next time, tick the sentence under it and press Save as My avatar. This is optional, only for a photo of yourself, and you can delete it whenever you like.
 
 STEP 3. CHECK, THEN PRESS (15 minutes)
 1. Wait while Raivstream measures your recording.
@@ -1015,7 +1016,7 @@ Five classes ago you had an idea. Now you can shape it into beats, describe it s
   /**
    * One assignment per class. `lessonTitle` ties it to the class's closing lesson.
    * `requiredWorkspaceStage` is set only where the work lives in a Story Workspace project; the others are handed in as a
-   * link and a note, because films from New film, AI Studio, Avatar and phones are not Story Workspace projects.
+   * video and a note, because films from New film, AI Studio, Avatar and phones are not Story Workspace projects.
    */
   assignments: [
     {
@@ -1040,11 +1041,10 @@ Five classes ago you had an idea. Now you can shape it into beats, describe it s
       title: 'Assignment 2: A 15 Second Advert',
       lessonTitle: '2.5 Advert screening',
       brief: 'Hand in a finished advert of about 15 seconds with a hook, a benefit and a call to action.',
-      instructions: `In the notes box, paste:
-1. A link where your instructor can watch the advert (a Raivstream video link, or a share link from your phone or drive).
-2. Your final Hook, Benefit and CTA.
-3. The three hooks you wrote, and why you chose one.
-4. Say whether the product is real or invented. If it belongs to someone else, confirm that they agreed.`,
+      instructions: `Choose your advert under Your video. In the notes box, paste:
+1. Your final Hook, Benefit and CTA.
+2. The three hooks you wrote, and why you chose one.
+3. Say whether the product is real or invented. If it belongs to someone else, confirm that they agreed.`,
       deliverableType: 'ADVERT',
       requiredWorkspaceStage: null,
       maximumScore: 100,
@@ -1060,10 +1060,9 @@ Five classes ago you had an idea. Now you can shape it into beats, describe it s
       title: 'Assignment 3: A Short Story in Scenes',
       lessonTitle: '3.5 Story circle',
       brief: 'Hand in a short story of four to six scenes as a film or a Storybook.',
-      instructions: `Attach your Story Playground project. In the notes box, paste:
-1. A link to the film, if you built one. A Storybook on its own can still earn full marks.
-2. Each scene's job, one line each.
-3. One choice you made about a shot, light, sound or pace, and what you wanted us to feel.`,
+      instructions: `Attach your Story Playground project. If you built the film, choose it under Your video too. A Storybook on its own can still earn full marks. In the notes box, paste:
+1. Each scene's job, one line each.
+2. One choice you made about a shot, light, sound or pace, and what you wanted us to feel.`,
       deliverableType: 'STORYBOOK',
       requiredWorkspaceStage: 'STORYBOOK',
       maximumScore: 100,
@@ -1078,11 +1077,10 @@ Five classes ago you had an idea. Now you can shape it into beats, describe it s
       title: 'Assignment 4: A UGC Video',
       lessonTitle: '4.5 Would you believe her?',
       brief: 'Hand in a 20 to 30 second UGC video about something you really use, with real proof and an honest label.',
-      instructions: `In the notes box, paste:
-1. A link where your instructor can watch the video.
-2. Your five lines: hook, moment, proof, honest note, next step.
-3. Which shots you filmed and which were made with AI.
-4. Your label, exactly as viewers see it.`,
+      instructions: `Choose your video under Your video. If you edited it on your phone, upload it first. In the notes box, paste:
+1. Your five lines: hook, moment, proof, honest note, next step.
+2. Which shots you filmed and which were made with AI.
+3. Your label, exactly as viewers see it.`,
       deliverableType: 'FINAL_VIDEO',
       requiredWorkspaceStage: null,
       maximumScore: 100,
@@ -1098,11 +1096,10 @@ Five classes ago you had an idea. Now you can shape it into beats, describe it s
       title: 'Assignment 5: My AI Self',
       lessonTitle: '5.5 Showcase and what comes next',
       brief: 'Hand in a talking avatar or a short film featuring you, or an invented presenter, with a script, a label and a reflection.',
-      instructions: `In the notes box, paste:
-1. A link where your instructor can watch it. A private link is fine.
-2. Your script.
-3. Your label, for example "This is me, made with AI".
-4. A short reflection of about 100 words: what looks like you, what does not, and one rule you will keep for your AI self.
+      instructions: `Choose your avatar or film under Your video. You do not need to publish it. In the notes box, paste:
+1. Your script.
+2. Your label, for example "This is me, made with AI".
+3. A short reflection of about 100 words: what looks like you, what does not, and one rule you will keep for your AI self.
 
 If you used an invented presenter, reflect on how you made her believable. The marks are the same.`,
       deliverableType: 'FINAL_VIDEO',

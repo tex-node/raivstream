@@ -12,6 +12,7 @@ import { interactionRouter } from './routers/interaction';
 import { userRouter } from './routers/user';
 import { analyticsRouter } from './routers/analytics';
 import { generationRouter } from './routers/generation';
+import { savedAvatarRouter } from './routers/savedAvatar';
 import { libraryRouter } from './routers/library';
 import { organizationRouter } from './routers/organization';
 import { runpodRouter } from './routers/runpod';
@@ -33,6 +34,7 @@ export const appRouter = router({
   user: userRouter,
   analytics: analyticsRouter,
   generation: generationRouter,
+  savedAvatar: savedAvatarRouter,
   library: libraryRouter,
   organization: organizationRouter,
   runpod: runpodRouter,

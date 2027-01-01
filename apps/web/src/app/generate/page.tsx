@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { generateFormShape, canSubmitGenerateForm } from '@/lib/generateFormShape';
 import { clampDuration, generationCredits } from '@/lib/generationPrice';
+import { MyAvatar } from '@/components/media/MyAvatar';
 import { PicturePicker } from '@/components/media/PicturePicker';
 import { useAvatarQuote } from '@/lib/useAvatarQuote';
 import { useRouter } from 'next/navigation';
@@ -370,6 +371,7 @@ export default function GeneratePage() {
                       ? <span className="text-[var(--noc-magenta)] ml-1 normal-case">* required for {isFabric ? 'VEED_FABRIC' : currentModel.label}</span>
                       : <span className="text-[var(--noc-t6)] ml-1 normal-case">(optional)</span>}
                   </label>
+                  <MyAvatar value={seedImageUrl} onChange={setSeedImageUrl} canSave={false} />
                   <PicturePicker value={seedImageUrl} onChange={setSeedImageUrl} onUploadingChange={setPictureUploading} camera={isFabric ? 'user' : 'environment'} />
                   {needsSeedImage && (
                     <p className="text-[var(--noc-magenta)] text-xs mt-1.5 flex items-center gap-1.5">

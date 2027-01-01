@@ -9,7 +9,7 @@
  * moment and gets a link that stops working after PRIVATE_LINK_SECONDS.
  */
 
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { getR2Client } from './r2';
 
@@ -64,13 +64,13 @@ export async function createPrivateUpload(key: string, contentType: string): Pro
  * Turns a private reference into a short-lived link; an ordinary address passes through unchanged.
  * Check who owns the reference first (`ownsPersonalUpload`) when it came from a request.
  */
-export async function openPrivateMedia<T extends string | null | undefined>(value: T): Promise<T> {
+export async function openPrivateMedia<T extends string | null | undefined>(value: T, expiresIn = PRIVATE_LINK_SECONDS): Promise<T> {
   const key = privateKeyOf(value);
   if (key === null) return value;
   return await getSignedUrl(
     getR2Client(),
     new GetObjectCommand({ Bucket: requirePrivateBucket(), Key: key }),
-    { expiresIn: PRIVATE_LINK_SECONDS },
+    { expiresIn },
   ) as T;
 }
 
@@ -107,6 +107,39 @@ export function ownsPersonalUpload(value: string | null | undefined, userId: str
   const key = privateKeyOf(value);
   if (key === null) return true;
   return !key.includes('..') && PERSONAL_FOLDERS.some((folder) => key.startsWith(`${folder}/${userId}/`));
+}
+
+/** Deletes one file. Deleting a file that is already gone succeeds. */
+export async function deletePersonalUpload(ref: string): Promise<void> {
+  const Key = privateKeyOf(ref);
+  if (!Key) throw new Error('Not a private upload.');
+  await getR2Client().send(new DeleteObjectCommand({ Bucket: requirePrivateBucket(), Key }));
+}
+
+/**
+ * Deletes every photo and recording in this person's own folders and returns how many there were.
+ * The public bucket is included because files uploaded before the private one existed may still be
+ * there, and moving them later would bring back something the person deleted.
+ */
+export async function deleteAllPersonalUploads(userId: string): Promise<number> {
+  const client = getR2Client();
+  const buckets = [requirePrivateBucket(), process.env.R2_BUCKET_NAME].filter((bucket): bucket is string => Boolean(bucket));
+  const deleted = new Set<string>();
+  for (const Bucket of buckets) {
+    for (const folder of PERSONAL_FOLDERS) {
+      let ContinuationToken: string | undefined;
+      do {
+        const page = await client.send(new ListObjectsV2Command({ Bucket, Prefix: `${folder}/${userId}/`, ContinuationToken }));
+        for (const { Key } of page.Contents ?? []) {
+          if (!Key) continue;
+          await client.send(new DeleteObjectCommand({ Bucket, Key }));
+          deleted.add(Key);
+        }
+        ContinuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+      } while (ContinuationToken);
+    }
+  }
+  return deleted.size;
 }
 
 export const projectSourceFolder = (projectId: string): string => `creative-projects/${projectId}/sources/`;
