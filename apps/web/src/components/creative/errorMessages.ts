@@ -28,3 +28,9 @@ export function creatorError(message: string | null | undefined): string {
   }
   return 'Something interrupted this scene. Your other scenes are safe — we can try this one again.';
 }
+
+/** Why production would not start, in words the creator can act on. */
+export function productionStartError(message: string): string {
+  const names = /^CAST_NOT_APPROVED: approve the reference for (.+) before producing/.exec(message)?.[1];
+  return names ? `Approve a picture for ${names} in the Cast section first.` : message;
+}

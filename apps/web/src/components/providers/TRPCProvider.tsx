@@ -80,6 +80,7 @@ const SPENDING_MUTATIONS = [
   'story.generateStoryNarration',
   'director.compose',
   'creative.project.auto',
+  'creative.cast.makePicture',
   'creative.production.run',
   'creative.director.regenerateShot',
   'admin.adjustCredits',

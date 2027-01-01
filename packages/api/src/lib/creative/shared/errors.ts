@@ -22,6 +22,11 @@ export type CreativeErrorCode =
   | 'BIBLE_ALREADY_EXISTS'
   | 'LEGACY_BRIDGE_CONFLICT'
   | 'PLAN_NOT_APPROVED'
+  // The Cast step: a name or picture outside this film, one already being made, a provider failure, a dearer price than shown.
+  | 'CAST_INVALID'
+  | 'CAST_BUSY'
+  | 'CAST_FAILED'
+  | 'PRICE_CHANGED'
   | 'CONTENT_REJECTED'
   | 'MISSING_SOURCE'
   | 'UNSUPPORTED_SOURCE_OPERATION'

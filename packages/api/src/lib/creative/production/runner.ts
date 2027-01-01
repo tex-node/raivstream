@@ -394,7 +394,7 @@ async function runCreativeProductionInner(
             // could ever clear the identity floor: the pipeline guaranteed the failure.
             const sceneCharacters = ((spec as StillSpec).characterRefs ?? []) as CreativeCharacterRef[];
             const identityBlock = composeCreativeIdentityBlock(sceneCharacters);
-            const referenceImageUrls = await resolveCreativeReferences(prisma, project.userId, sceneCharacters);
+            const referenceImageUrls = await resolveCreativeReferences(prisma, project.userId, sceneCharacters, project.id);
             // Identity-bearing stills get medium framing by default; a beat may override.
             // A saved look (Phase 5) is composed onto the prompt before identity framing, so the
             // look describes the image and framing still governs how the character is held.

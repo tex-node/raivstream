@@ -20,6 +20,7 @@ export const EXPENSIVE_PROCEDURES: ReadonlySet<string> = new Set([
   'story.generateStoryMusic',
   'story.requestStoryVideoExport',
   'director.compose',
+  'creative.cast.makePicture',
   'creative.production.produce',
   'creative.review.run',
 ]);
