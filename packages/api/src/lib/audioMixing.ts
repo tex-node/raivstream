@@ -130,7 +130,12 @@ export function buildCueFilterChain(
   let stream = `[${inputIndex}:a]`;
 
   const trimStart = Math.max(0, cue.trimStartSeconds ?? 0);
-  const trimArgs = cue.trimEndSeconds != null ? `start=${trimStart}:end=${cue.trimEndSeconds}` : `start=${trimStart}`;
+  // A music or ambience file can be longer than its cue, so it stops where the cue ends. Speech is never cut this way.
+  const cueEnd = DUCKABLE_TRACK_TYPES.includes(trackType) && cue.endTimeSeconds != null
+    ? Math.round((trimStart + cue.endTimeSeconds - cue.startTimeSeconds) * 1000) / 1000
+    : Infinity;
+  const trimEnd = Math.min(cue.trimEndSeconds ?? Infinity, cueEnd);
+  const trimArgs = Number.isFinite(trimEnd) ? `start=${trimStart}:end=${trimEnd}` : `start=${trimStart}`;
   parts.push(`${stream}atrim=${trimArgs},asetpts=PTS-STARTPTS[${label}t]`);
   stream = `[${label}t]`;
 
