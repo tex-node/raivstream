@@ -81,6 +81,7 @@ const SPENDING_MUTATIONS = [
   'director.compose',
   'creative.project.auto',
   'creative.cast.makePicture',
+  'creative.cast.library.createPerson',
   'creative.production.run',
   'creative.director.regenerateShot',
   'admin.adjustCredits',

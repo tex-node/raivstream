@@ -15,6 +15,7 @@ const CREATOR: NavAudience = { signedIn: true, username: 'ada', isR16: false, ca
 /** Kept in sync with `R16_BLOCKED_ROUTES` in `middleware.ts`. A nav link to any of these bounces the child to the feed. */
 const R16_BLOCKED = [
   '/generate',
+  '/cast',
   '/upload',
   '/credits',
   '/pricing',

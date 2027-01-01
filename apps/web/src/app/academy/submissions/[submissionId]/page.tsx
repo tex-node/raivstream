@@ -52,6 +52,9 @@ export default function AcademySubmissionPage() {
   const project = data.project;
   const snapshot = data.snapshot ?? {};
   const reviewer = Boolean(data.reviewer);
+  const video = data.video;
+  const storyPages: any[] = data.storyPages ?? [];
+  const hasStory = Boolean(project || snapshot.projectTitle);
 
   const setEntry = (criterion: any, patch: Partial<{ score: string; notes: string }>) => {
     setEntries((current) => ({ ...current, [criterion.id]: { ...entryForCriterion(criterion, current, savedRubricScores), ...patch } }));
@@ -87,28 +90,60 @@ export default function AcademySubmissionPage() {
           <Card>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-sm font-black uppercase text-[var(--noc-blue)]">Submitted Project</p>
-                <h2 className="text-2xl font-black">{snapshot.projectTitle ?? project?.title ?? 'Story Workspace Project'}</h2>
+                <p className="text-sm font-black uppercase text-[var(--noc-blue)]">Submitted Work</p>
+                <h2 className="text-2xl font-black">{snapshot.projectTitle ?? project?.title ?? video?.title ?? 'Notes'}</h2>
               </div>
               <span className="rounded-full bg-[var(--noc-blue)]/10 px-3 py-1 text-xs font-black text-[var(--noc-blue)]">Attempt {data.attemptNumber}</span>
               {data.submittedAt && assignment.dueAt && new Date(data.submittedAt) > new Date(assignment.dueAt) && (
                 <span className="rounded-full bg-amber-500/10 px-3 py-1 text-xs font-black text-amber-400">Late</span>
               )}
             </div>
-            <div className="mt-4 grid gap-3 md:grid-cols-4">
+            {video && (
+              <div className="mt-4">
+                <video src={video.url} poster={video.thumbnailUrl ?? undefined} controls playsInline preload="metadata" className="max-h-[70vh] w-full rounded-xl bg-black" />
+                <p className="mt-2 text-sm font-bold text-[var(--noc-t4)]">{video.title} · {video.madeIn}</p>
+              </div>
+            )}
+            {data.submittedAssetId && !video && <p className="mt-4 rounded-xl bg-amber-500/10 p-4 font-semibold text-[var(--noc-t2)]">The video handed in is no longer available. The student may have deleted it.</p>}
+            {hasStory ? <div className="mt-4 grid gap-3 md:grid-cols-4">
               <div className="rounded-xl bg-[var(--noc-card)] p-3"><p className="text-xs font-black uppercase text-[var(--noc-t4)]">Characters</p><p className="text-2xl font-black">{snapshot.characterCount ?? project?.characterMemory?.length ?? 0}</p></div>
               <div className="rounded-xl bg-[var(--noc-card)] p-3"><p className="text-xs font-black uppercase text-[var(--noc-t4)]">Scenes</p><p className="text-2xl font-black">{snapshot.sceneCount ?? project?.sceneSeeds?.length ?? 0}</p></div>
               <div className="rounded-xl bg-[var(--noc-card)] p-3"><p className="text-xs font-black uppercase text-[var(--noc-t4)]">Storybook</p><p className="text-2xl font-black">{snapshot.storybookReady ? 'Ready' : 'Open'}</p></div>
               <div className="rounded-xl bg-[var(--noc-card)] p-3"><p className="text-xs font-black uppercase text-[var(--noc-t4)]">Submitted</p><p className="text-sm font-black">{dateLabel(data.submittedAt)}</p></div>
-            </div>
-            {project && (
+            </div> : <p className="mt-3 text-sm font-bold text-[var(--noc-t4)]">Submitted {dateLabel(data.submittedAt)}</p>}
+            {project && !reviewer && (
               <div className="mt-5 flex flex-wrap gap-3">
-                <Link href={`/story-playground/${project.id}`} className="rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60">Open Workspace Read-Only</Link>
+                <Link href={`/story-playground/${project.id}`} className="rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60">Open Workspace</Link>
                 <Link href={`/story-playground/${project.id}/storybook`} className="rounded-xl bg-[var(--noc-blue)] px-4 py-3 font-black text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60">Open Storybook</Link>
               </div>
             )}
             {data.submissionText && <p className="mt-5 whitespace-pre-wrap rounded-xl bg-amber-500/10 p-4 font-semibold text-[var(--noc-t2)]">{data.submissionText}</p>}
           </Card>
+
+          {reviewer && project && (
+            <Card>
+              <p className="text-sm font-black uppercase text-[var(--noc-purple)]">The Story</p>
+              <div className="mt-4 grid gap-4">
+                {storyPages.map((page) => (
+                  <div key={page.id} className="overflow-hidden rounded-xl bg-[var(--noc-card)]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {page.imageUrl && <img src={page.imageUrl} alt={page.title} loading="lazy" className="max-h-96 w-full object-contain" />}
+                    <div className="p-4">
+                      <p className="font-black">{page.title}</p>
+                      <p className="mt-1 text-sm font-semibold text-[var(--noc-t3)]">{page.description}</p>
+                    </div>
+                  </div>
+                ))}
+                {(project.chapters ?? []).map((chapter: any) => (
+                  <details key={chapter.id} className="rounded-xl bg-[var(--noc-card)] p-4">
+                    <summary className="cursor-pointer font-black">{chapter.title}</summary>
+                    <p className="mt-3 whitespace-pre-wrap font-semibold leading-7 text-[var(--noc-t2)]">{chapter.enhancedBody || chapter.body}</p>
+                  </details>
+                ))}
+                {storyPages.length === 0 && (project.chapters ?? []).length === 0 && <EmptyState>This project has no story yet.</EmptyState>}
+              </div>
+            </Card>
+          )}
 
           <Card>
             <p className="text-sm font-black uppercase text-[var(--noc-magenta)]">Contextual Comments</p>

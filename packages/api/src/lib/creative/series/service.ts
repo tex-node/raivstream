@@ -8,6 +8,7 @@
  * is reused unchanged — the series layer orchestrates, never duplicates.
  */
 
+import { carryCasting } from '../production/castLibrary';
 import type { PrismaClient } from '@raivstream/database';
 import { isCreativeSeriesEnabled } from '../featureFlags';
 import { CreativeError } from '../shared/errors';
@@ -117,6 +118,9 @@ export class SeriesService {
         audioLanguage: canon.audioLanguage as never,
       },
     });
+    // An episode without last time's cast can still be made; a failure here must not lose the episode.
+    await carryCasting(prisma, { userId: input.userId, seriesId: series.id, projectId: project.id, names: characters.map((character) => character.name) })
+      .catch((error) => console.error(`[creative.series] cast not carried over project=${project.id}`, error));
     await prisma.creativeBrief.create({
       data: {
         projectId: project.id,

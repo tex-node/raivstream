@@ -1,5 +1,7 @@
 'use client';
 
+import { FilmPrice } from './FilmPrice';
+
 type PreviewScene = { sceneId: string; title: string; beat: string; narration?: string; visualDirection?: string; estimatedDurationSeconds: number; shotCount: number };
 type Preview = {
   structure: string;
@@ -12,10 +14,12 @@ type Preview = {
 
 /** Raivstream 5.0 — preview before production: "is this what I meant?" */
 export function PreviewPanel({
+  projectId,
   preview,
   onApprove,
   approving,
 }: {
+  projectId: string;
   preview: Preview;
   onApprove: () => void;
   approving?: boolean;
@@ -49,11 +53,12 @@ export function PreviewPanel({
       )}
       {preview.worlds.length > 0 && <p className="mt-1 text-xs text-[var(--noc-t5)]">Worlds: {preview.worlds.map((w: any) => w.name ?? 'world').join(', ')}</p>}
 
+      <FilmPrice projectId={projectId} className="mt-4" />
       <button
         type="button"
         disabled={approving}
         onClick={onApprove}
-        className="mt-4 w-full rounded-xl bg-[linear-gradient(90deg,#4f8bd6,#b25ad9)] px-5 py-3 font-black text-[#0B0D12] disabled:opacity-50"
+        className="mt-3 w-full rounded-xl bg-[linear-gradient(90deg,#4f8bd6,#b25ad9)] px-5 py-3 font-black text-[#0B0D12] disabled:opacity-50"
       >
         {approving ? 'Approving…' : 'Yes, this is what I meant — approve preview'}
       </button>

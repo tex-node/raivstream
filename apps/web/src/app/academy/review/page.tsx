@@ -83,6 +83,7 @@ export default function AcademyReviewPage() {
                       <h2 className="text-xl font-black">{item.student?.displayName ?? 'Student'}</h2>
                       {late && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-black uppercase text-amber-400">Late</span>}
                       <span className="rounded-full bg-[var(--noc-blue)]/10 px-2 py-0.5 text-[11px] font-black uppercase text-[var(--noc-blue)]">{statusLabel(item.status)}</span>
+                      {item.submittedAssetId && <Link href={`/academy/submissions/${item.id}`} className="rounded-full bg-[#2fbf71]/10 px-2 py-0.5 text-[11px] font-black uppercase text-[#2fbf71]">Watch video</Link>}
                     </div>
                     <p className="mt-1 text-sm font-bold text-[var(--noc-t3)]">{item.assignment?.title} · {item.assignment?.class?.title}</p>
                     <p className="mt-1 text-xs font-bold text-[var(--noc-t4)]">

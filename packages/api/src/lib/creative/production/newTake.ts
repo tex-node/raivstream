@@ -10,10 +10,11 @@
  * `isLatest = false` and kept as history.
  */
 import type { PrismaClient } from '@raivstream/database';
-import { chargeOrThrow, MODEL_FEATURE_KEY } from '../../credits';
+import { chargeOrThrow } from '../../credits';
 import { applyIdentityFraming, composeCreativeIdentityBlock, resolveCreativeReferences, type CreativeCharacterRef } from './identityBlock';
 import { generateStill } from './generationAdapter';
 import type { StillSpec } from './capabilityRouter';
+import { priceStill } from './pricing';
 
 export interface NewTakeInput {
   projectId: string;
@@ -85,13 +86,15 @@ export async function createNewTake(prisma: PrismaClient, input: NewTakeInput): 
 
   // No `.catch(() => 0)`: a take that cannot charge must fail, not report zero. The previous
   // version swallowed the throw and reported creditsCharged=0 as if it were an outcome.
+  const price = await priceStill(prisma, { referenceCount: referenceImageUrls.length });
   const creditsCharged = await chargeOrThrow(
     prisma,
     owner.userId,
-    MODEL_FEATURE_KEY.FLUX2,
+    price.featureKey,
     `creative-take-${row.id}-a1`,
     `Creative take: ${input.sceneId} image`,
     `creative-take-${row.id}-a1`,
+    { amountCredits: price.credits },
   );
 
   try {

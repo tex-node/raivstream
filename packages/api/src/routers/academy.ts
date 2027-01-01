@@ -1,7 +1,10 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { router, protectedProcedure, type Context } from '../trpc';
+import { findAcademyVideo, listAcademyVideos } from '../lib/academyVideos';
+import { selectStorybookImageForScene } from '../lib/creativeCritic/storybookSelection';
 import { FILMMAKING_COURSE_TEMPLATE, FINAL_PROJECT_RUBRIC } from '../lib/academyTemplates';
+import { CREATOR_COURSE_TEMPLATE } from '../lib/creatorAcademyTemplate';
 import { RUSH_CONTROLS_COURSE_TEMPLATE } from '../lib/creative/academy/rushAcademyTemplate';
 
 const membershipRoleSchema = z.enum(['INSTRUCTOR', 'TEACHING_ASSISTANT', 'STUDENT']);
@@ -194,23 +197,41 @@ async function buildSubmissionSnapshot(ctx: Context, projectId: string) {
   };
 }
 
-async function createTemplateCourse(ctx: Context, titleSuffix = '') {
+/** The courses an instructor can create from a template. */
+const COURSE_TEMPLATES = {
+  filmmaking: FILMMAKING_COURSE_TEMPLATE,
+  creator: CREATOR_COURSE_TEMPLATE,
+} as const;
+type CourseTemplateKey = keyof typeof COURSE_TEMPLATES;
+const courseTemplateKeySchema = z.enum(['filmmaking', 'creator']);
+
+/**
+ * Which template a course came from. Courses do not store it, so it is read from the lessons: a course holding any lesson
+ * from the creator template gets the creator assignments, and everything else keeps the filmmaking set as before.
+ */
+function templateKeyForLessons(lessons: Array<{ title: string }>): CourseTemplateKey {
+  const creatorTitles = new Set(CREATOR_COURSE_TEMPLATE.modules.flatMap((module) => module.lessons.map((lesson) => lesson.title)));
+  return lessons.some((lesson) => creatorTitles.has(lesson.title)) ? 'creator' : 'filmmaking';
+}
+
+async function createTemplateCourse(ctx: Context, templateKey: CourseTemplateKey = 'filmmaking') {
+  const template = COURSE_TEMPLATES[templateKey];
   const course = await (ctx.prisma as any).academyCourse.create({
     data: {
       ownerId: ctx.user!.id,
-      title: `${FILMMAKING_COURSE_TEMPLATE.title}${titleSuffix}`,
-      description: FILMMAKING_COURSE_TEMPLATE.description,
-      learningOutcome: FILMMAKING_COURSE_TEMPLATE.learningOutcome,
-      audienceDescription: FILMMAKING_COURSE_TEMPLATE.audienceDescription,
-      durationWeeks: FILMMAKING_COURSE_TEMPLATE.durationWeeks,
-      sessionsPerWeek: FILMMAKING_COURSE_TEMPLATE.sessionsPerWeek,
-      sessionDurationMinutes: FILMMAKING_COURSE_TEMPLATE.sessionDurationMinutes,
+      title: template.title,
+      description: template.description,
+      learningOutcome: template.learningOutcome,
+      audienceDescription: template.audienceDescription,
+      durationWeeks: template.durationWeeks,
+      sessionsPerWeek: template.sessionsPerWeek,
+      sessionDurationMinutes: template.sessionDurationMinutes,
       status: 'DRAFT',
     },
   });
 
   const lessons: any[] = [];
-  for (const [moduleIndex, moduleTemplate] of FILMMAKING_COURSE_TEMPLATE.modules.entries()) {
+  for (const [moduleIndex, moduleTemplate] of template.modules.entries()) {
     const courseModule = await (ctx.prisma as any).academyCourseModule.create({
       data: {
         courseId: course.id,
@@ -241,16 +262,20 @@ async function createTemplateCourse(ctx: Context, titleSuffix = '') {
 export const academyRouter = router({
   templates: protectedProcedure.query(() => ({
     filmmaking: FILMMAKING_COURSE_TEMPLATE,
+    creator: CREATOR_COURSE_TEMPLATE,
     /** Phase 9: twelve lessons tied to controls that exist and were proven on real input. */
     rush: RUSH_CONTROLS_COURSE_TEMPLATE,
     finalProjectRubric: FINAL_PROJECT_RUBRIC,
   })),
 
-  createCourseFromTemplate: protectedProcedure.mutation(async ({ ctx }) => {
-    const created = await createTemplateCourse(ctx);
-    await trackAcademy(ctx, 'course_created', { courseId: created.course.id, source: 'template' });
-    return created.course;
-  }),
+  createCourseFromTemplate: protectedProcedure
+    .input(z.object({ template: courseTemplateKeySchema.default('filmmaking') }).optional())
+    .mutation(async ({ ctx, input }) => {
+      const template = input?.template ?? 'filmmaking';
+      const created = await createTemplateCourse(ctx, template);
+      await trackAcademy(ctx, 'course_created', { courseId: created.course.id, source: 'template', template });
+      return created.course;
+    }),
 
   createCourse: protectedProcedure
     .input(z.object({
@@ -681,11 +706,24 @@ export const academyRouter = router({
         orderBy: [{ module: { orderIndex: 'asc' } }, { orderIndex: 'asc' }],
       });
       const created = [];
-      for (const [index, template] of FILMMAKING_COURSE_TEMPLATE.assignments.entries()) {
+      const courseTemplate = COURSE_TEMPLATES[templateKeyForLessons(lessons)];
+      // Pressing the button again adds only what is missing.
+      const existing = await (ctx.prisma as any).academyAssignment.findMany({
+        where: { classId: input.classId },
+        select: { title: true },
+      });
+      const existingTitles = new Set(existing.map((assignment: { title: string }) => assignment.title));
+      for (const [index, template] of courseTemplate.assignments.entries()) {
+        if (existingTitles.has(template.title)) continue;
+        const lessonTitle = 'lessonTitle' in template ? template.lessonTitle : null;
+        // A template that names its lesson is linked to exactly that one (or none, if the instructor removed it).
+        const linkedLesson = lessonTitle
+          ? lessons.find((lesson: any) => lesson.title === lessonTitle)
+          : lessons[Math.min(index * 2, Math.max(lessons.length - 1, 0))];
         created.push(await (ctx.prisma as any).academyAssignment.create({
           data: {
             classId: input.classId,
-            lessonId: lessons[Math.min(index * 2, Math.max(lessons.length - 1, 0))]?.id,
+            lessonId: linkedLesson?.id,
             title: template.title,
             brief: template.brief,
             instructions: template.instructions,
@@ -697,7 +735,9 @@ export const academyRouter = router({
           },
         }));
       }
-      await trackAcademy(ctx, 'assignment_started', { classId: input.classId, source: 'template', count: created.length });
+      if (created.length > 0) {
+        await trackAcademy(ctx, 'assignment_started', { classId: input.classId, source: 'template', count: created.length });
+      }
       return created;
     }),
 
@@ -794,7 +834,8 @@ export const academyRouter = router({
     .input(z.object({
       assignmentId: z.string(),
       projectId: z.string().optional(),
-      submittedAssetId: z.string().optional(),
+      /** A video from `listStudentVideos`. Null removes the one handed in before; leaving it out keeps it. */
+      submittedAssetId: z.string().max(200).nullish(),
       submissionText: z.string().max(8000).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
@@ -840,6 +881,13 @@ export const academyRouter = router({
       if (assignment.maximumAttempts && latest && latest.attemptNumber >= assignment.maximumAttempts && latest.status !== 'DRAFT') {
         throw new TRPCError({ code: 'FORBIDDEN', message: 'Maximum submission attempts reached.' });
       }
+      if (input.submittedAssetId) {
+        // Kids stories are filtered when they are made; other videos are not.
+        if (ctx.isR16) throw new TRPCError({ code: 'BAD_REQUEST', message: 'In R16, hand in a story you made in R16.' });
+        if (!await findAcademyVideo(ctx.prisma, ctx.user.id, input.submittedAssetId)) {
+          throw new TRPCError({ code: 'FORBIDDEN', message: 'Choose one of your own finished videos. It may have been deleted.' });
+        }
+      }
       const snapshot = input.projectId ? await buildSubmissionSnapshot(ctx, input.projectId) : null;
       const nextStatus = latest?.status === 'REVISION_REQUESTED' ? 'RESUBMITTED' : 'SUBMITTED';
       const submission = latest?.status === 'DRAFT' || latest?.status === 'REVISION_REQUESTED'
@@ -882,7 +930,23 @@ export const academyRouter = router({
     .input(z.object({ submissionId: z.string() }))
     .query(async ({ ctx, input }) => {
       const result = await getSubmissionWithAccess(ctx, input.submissionId);
-      return { ...result.submission, reviewer: result.reviewer };
+      const { submission } = result;
+      // The workspace and Storybook open only for the story's owner, so a teacher reads the story here.
+      const storyPages = (submission.project?.sceneSeeds ?? []).map((scene: any) => ({
+        id: scene.id,
+        title: scene.title,
+        description: scene.description,
+        imageUrl: selectStorybookImageForScene(scene).imageUrl ?? null,
+      }));
+      return {
+        ...submission,
+        reviewer: result.reviewer,
+        storyPages,
+        /** Null with `submittedAssetId` set means the student's video is gone. */
+        video: submission.submittedAssetId
+          ? await findAcademyVideo(ctx.prisma, submission.studentId, submission.submittedAssetId)
+          : null,
+      };
     }),
 
   addComment: protectedProcedure
@@ -959,6 +1023,9 @@ export const academyRouter = router({
       await trackAcademy(ctx, eventByStatus[input.status] ?? 'submission_reviewed', { submissionId: input.submissionId, assignmentId: submission.assignmentId, status: input.status });
       return updated;
     }),
+
+  /** Finished videos the signed-in student can hand in. */
+  listStudentVideos: protectedProcedure.query(({ ctx }) => (ctx.isR16 ? [] : listAcademyVideos(ctx.prisma, ctx.user.id))),
 
   listStudentProjects: protectedProcedure.query(({ ctx }) =>
     (ctx.prisma as any).storyProject.findMany({

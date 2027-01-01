@@ -10,6 +10,8 @@
  * Falls back to the static creativeDirectionFor() templates on any failure.
  */
 
+import { openPrivateMedia } from '../../privateMedia';
+
 export interface SceneTreatment {
   sceneId: string;
   creativeDirection: string;
@@ -134,7 +136,7 @@ class OpenAICompatibleCreativeTreatmentProvider {
     // OpenAI vision only accepts png/jpeg/gif/webp — skip avif and other unsupported formats.
     const supportedVision = /\.(png|jpe?g|gif|webp)(\?|$)/i.test(input.sourceImageUrl ?? '');
     if (input.sourceImageUrl && supportedVision) {
-      userContent.push({ type: 'image_url', image_url: { url: input.sourceImageUrl } });
+      userContent.push({ type: 'image_url', image_url: { url: await openPrivateMedia(input.sourceImageUrl) } });
     }
 
     const response = await fetch(`${this.baseUrl.replace(/\/$/, '')}/chat/completions`, {

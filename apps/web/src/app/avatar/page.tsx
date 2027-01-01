@@ -17,6 +17,11 @@ import { Navbar } from '@/components/layout/Navbar';
 import { trpc } from '@/lib/trpc';
 import { generateFormShape, canSubmitGenerateForm } from '@/lib/generateFormShape';
 import { useUser } from '@/lib/auth';
+import { downloadFile } from '@/lib/downloadFile';
+import { useAvatarQuote } from '@/lib/useAvatarQuote';
+import { MyAvatar } from '@/components/media/MyAvatar';
+import { PicturePicker } from '@/components/media/PicturePicker';
+import { isPrivateUpload } from '@/lib/usePictureUpload';
 import { PublishModal } from '@/components/media/PublishModal';
 
 const MODEL = 'VEED_FABRIC';
@@ -27,8 +32,9 @@ export default function AvatarPage() {
   const [audioUrl, setAudioUrl] = useState('');
   const [consent, setConsent] = useState(false);
   // Phase B.1 - resolution drives price; audio upload beats pasting a URL.
-  const [resolution, setResolution] = useState<'480p' | '720p' | '1080p'>('720p');
+  const [resolution, setResolution] = useState<'480p' | '720p' | '1080p'>('480p');
   const [uploading, setUploading] = useState(false);
+  const [pictureUploading, setPictureUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [manualAudio, setManualAudio] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
@@ -51,12 +57,14 @@ export default function AvatarPage() {
   const fabric = (models.data ?? []).find((m) => m.id === MODEL);
   const costByResolution = (fabric as { creditCostByResolution?: Record<string, number> } | undefined)
     ?.creditCostByResolution;
-  const creditCost = costByResolution?.[resolution] ?? fabric?.creditCost ?? null;
   // A tier only appears once its rate is configured - seeding the 1080p rate is
   // what enables the option, with no further deploy.
   const resolutionOptions = (Object.keys(costByResolution ?? {}).length > 0
     ? Object.keys(costByResolution as Record<string, number>)
-    : ['480p', '720p']) as Array<'480p' | '720p' | '1080p'>;
+    : ['480p']) as Array<'480p' | '720p' | '1080p'>;
+
+  // The list quotes 5 seconds; before a recording is chosen the honest figure is the rate per second.
+  const perSecond = (value: string) => (costByResolution?.[value] != null ? Math.round(costByResolution[value]! / 5) : null);
 
   // Server-side analytics: a client console.log is invisible to adoption counts.
   const { isSignedIn, isLoaded } = useUser();
@@ -77,6 +85,8 @@ export default function AvatarPage() {
     }
   }, [isLoaded, isSignedIn, track, trackPublic]);
 
+  const quote = useAvatarQuote(audioUrl, { enabled: Boolean(isSignedIn) && !uploading, flatCredits: fabric?.creditCost ?? null });
+
   const createJob = trpc.generation.create.useMutation({
     onSuccess: (job) => {
       setActiveJobId(job.id);
@@ -88,7 +98,7 @@ export default function AvatarPage() {
         properties: {
           jobId: job.id,
           model: 'VEED_FABRIC',
-          resolution: (job as { resolution?: string | null }).resolution ?? '720p',
+          resolution: (job as { resolution?: string | null }).resolution ?? '480p',
           durationSeconds: (job as { duration?: number | null }).duration ?? 5,
         },
       });
@@ -117,7 +127,7 @@ export default function AvatarPage() {
 
     setUploading(true);
     try {
-      const { uploadUrl, publicUrl } = await requestUpload.mutateAsync({
+      const { uploadUrl, ref } = await requestUpload.mutateAsync({
         filename: file.name,
         contentType: file.type || 'audio/mpeg',
         fileSizeBytes: file.size,
@@ -129,8 +139,7 @@ export default function AvatarPage() {
         body: file,
       });
       if (!put.ok) throw new Error(`Upload failed (${put.status})`);
-      if (!publicUrl) throw new Error('R2 public URL is not configured.');
-      setAudioUrl(publicUrl);
+      setAudioUrl(ref);
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : 'Upload failed.');
     } finally {
@@ -139,7 +148,7 @@ export default function AvatarPage() {
   };
 
   const handleGenerate = () => {
-    if (!canSubmit || isGenerating) return;
+    if (!canSubmit || isGenerating || quote.credits === null) return;
     createJob.mutate({
       model: MODEL as never,
       // Fabric has no prompt; the server applies its canned default. An empty
@@ -149,6 +158,7 @@ export default function AvatarPage() {
       audioUrl: audioUrl.trim(),
       resolution,
       consent: true as const,
+      acceptedCredits: quote.acceptedCredits,
     });
   };
 
@@ -167,21 +177,22 @@ export default function AvatarPage() {
         <div className="grid gap-6 lg:grid-cols-2">
           {/* Inputs */}
           <section className="rounded-2xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] p-5">
-            <label className="mb-2 block text-xs font-medium uppercase tracking-wider text-[var(--noc-t5)]">
-              Presenter Image (paste a public URL)
+            <span className="mb-2 block text-xs font-medium uppercase tracking-wider text-[var(--noc-t5)]">
+              Presenter picture
               <span className="ml-1 normal-case text-[var(--noc-magenta)]">* required</span>
-            </label>
-            <input
-              type="url"
-              value={imageUrl}
-              onChange={(e) => setImageUrl(e.target.value)}
-              placeholder="https://example.com/presenter.jpg"
-              className="w-full rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-page)] px-4 py-2.5 text-sm text-[var(--noc-t1)] outline-none focus:border-[var(--noc-magenta)]/60"
-            />
-            <p className="mt-1.5 text-xs text-[var(--noc-t6)]">Must be a publicly accessible JPG or PNG.</p>
+            </span>
+            {isSignedIn && (
+              <MyAvatar
+                value={imageUrl}
+                onChange={setImageUrl}
+                canSave
+                onDeletedAll={() => { if (isPrivateUpload(audioUrl)) setAudioUrl(''); }}
+              />
+            )}
+            <PicturePicker value={imageUrl} onChange={setImageUrl} onUploadingChange={setPictureUploading} camera="user" />
 
             <label className="mb-2 mt-5 block text-xs font-medium uppercase tracking-wider text-[var(--noc-t5)]">
-              Audio Track (paste a public URL)
+              Audio track
               <span className="ml-1 normal-case text-[var(--noc-magenta)]">* required</span>
             </label>
             <input
@@ -194,7 +205,7 @@ export default function AvatarPage() {
               className="w-full rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-page)] px-4 py-2 text-sm text-[var(--noc-t1)]"
             />
             <p className="mt-1.5 text-xs text-[var(--noc-t6)]">
-              MP3, WAV, or M4A (max 10 MB, 60s).
+              MP3, WAV, or M4A (max 10 MB, 60s). Your upload is private.
               {uploading && ' Uploading...'}
               {audioUrl && !uploading && ' Uploaded.'}
             </p>
@@ -211,7 +222,7 @@ export default function AvatarPage() {
             {manualAudio && (
               <input
                 type="url"
-                value={audioUrl}
+                value={isPrivateUpload(audioUrl) ? '' : audioUrl}
                 onChange={(e) => setAudioUrl(e.target.value)}
                 placeholder="https://example.com/audio.mp3"
                 className="mt-2 w-full rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-page)] px-4 py-2.5 text-sm text-[var(--noc-t1)] outline-none focus:border-[var(--noc-magenta)]/60"
@@ -234,7 +245,7 @@ export default function AvatarPage() {
                   }`}
                 >
                   {value === '480p' ? '480p (Standard)' : value === '720p' ? '720p (HD)' : '1080p (Ultra HD)'}
-                  {costByResolution?.[value] != null ? ` - ${costByResolution[value]} credits` : ''}
+                  {perSecond(value) != null ? ` - ${perSecond(value)} credits a second` : ''}
                 </button>
               ))}
             </div>
@@ -251,13 +262,21 @@ export default function AvatarPage() {
 
             <button
               onClick={handleGenerate}
-              disabled={!canSubmit || isGenerating || uploading}
+              disabled={!canSubmit || isGenerating || uploading || pictureUploading || quote.credits === null}
               className="mt-6 w-full rounded-xl bg-[linear-gradient(90deg,#d946a8,#b25ad9)] px-5 py-3.5 font-black text-white disabled:opacity-40"
             >
               {isGenerating
                 ? 'Generating…'
-                : `Generate Avatar${creditCost != null ? ` — ${creditCost} credits` : ''}`}
+                : quote.isMeasuring
+                  ? 'Measuring your recording…'
+                  : `Generate Avatar${quote.credits != null ? ` — ${quote.credits.toLocaleString()} credits` : ''}`}
             </button>
+            {quote.seconds !== null && (
+              <p className="mt-2 text-xs text-[var(--noc-t5)]">
+                Your recording is {quote.seconds.toFixed(1)} seconds. A shorter recording costs less.
+              </p>
+            )}
+            {quote.error && <p className="mt-2 text-xs font-semibold text-[var(--noc-magenta)]">{quote.error}</p>}
           </section>
 
           {/* Preview */}
@@ -270,13 +289,13 @@ export default function AvatarPage() {
               <div className="w-full">
                 <video src={outputUrl} controls className="w-full rounded-xl" />
                 <div className="mt-3 grid grid-cols-2 gap-2">
-                  <a
-                    href={outputUrl}
-                    download="raivstream-avatar.mp4"
+                  <button
+                    type="button"
+                    onClick={() => void downloadFile(outputUrl, 'raivstream-avatar.mp4')}
                     className="block rounded-xl bg-[var(--noc-page)] px-4 py-2.5 text-center text-sm font-bold text-[var(--noc-t1)]"
                   >
                     Download
-                  </a>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setPublishOpen(true)}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { FilmActions } from './FilmActions';
 import { trpc } from '@/lib/trpc';
 
 type Output = {
@@ -90,7 +91,10 @@ export function OutputPanel({ projectId, currentVersionId }: { projectId: string
                 v{output.versionNumber}{output.durationSeconds ? ` · ${output.durationSeconds}s` : ' · full'}
               </p>
               {output.status === 'READY' && output.assetUrl ? (
-                <video controls src={output.assetUrl} className="mt-2 w-full rounded-xl" />
+                <>
+                  <video controls src={output.assetUrl} className="mt-2 w-full rounded-xl" />
+                  <FilmActions projectId={projectId} outputId={output.id} versionId={output.versionId} assetUrl={output.assetUrl} />
+                </>
               ) : (
                 <div className="mt-2 flex aspect-video items-center justify-center rounded-xl bg-[rgba(233,233,237,0.04)] text-xs font-bold text-[var(--noc-t6)]">
                   {output.status === 'FAILED' ? output.errorMessage ?? 'Failed' : 'Deriving…'}

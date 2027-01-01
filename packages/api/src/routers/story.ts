@@ -22,6 +22,8 @@ import { creditKeys } from '../lib/credits/idempotencyKeys';
 import { mirrorUrlToR2, uploadBufferToR2, getPublicUrlForKey } from '../lib/r2';
 import { analytics, type StoryAnalyticsEventName } from '../lib/analytics';
 import { promptEnhancerService } from '../lib/promptEnhancerService';
+import { removeStoryCasting } from '../lib/creative/production/castLibrary';
+import { openPrivateMedia, privateKeyOf } from '../lib/privateMedia';
 import { composeIdentityBlock, renderPlaceholders, resolveIdentityFor, substituteIdentityBlocks, computeSceneImageRouting, fetchApprovedReferences } from '../lib/story/characterIdentity';
 import { isFalCapabilityLive, readFalMediaConfig } from '../lib/mediaProviders/config';
 import { SCENE_IMAGE_RENDERER_VERSION } from '../lib/sceneImageVersion';
@@ -38,8 +40,9 @@ import {
   promoteForReview,
 } from '../lib/creativeCritic';
 import { DEFAULT_R16_STORY_VISUAL_STYLE, DEFAULT_STORY_VISUAL_STYLE, enforceR16Style, isR16VisualStyle, normaliseStoryVisualStyle, styleLabel, stylePromptBlock, type StoryVisualStyleKey } from '../lib/storyVisualStyles';
+import { referencePictureCredits } from '../lib/generationCost';
 import { snapshotChapterVersion } from '../lib/story/chapterVersioning';
-import { createBatchRun, runBatch, recoverStuckBatchRuns, type BatchDeps } from '../lib/story/batchGeneration';
+import { batchSceneCosts, createBatchRun, runBatch, recoverStuckBatchRuns, type BatchDeps } from '../lib/story/batchGeneration';
 import { randomBytes } from 'node:crypto';
 import {
   SEQUENCE_CAMERA_MOVEMENTS,
@@ -292,11 +295,34 @@ function shareNotFound(): TRPCError {
   return new TRPCError({ code: 'NOT_FOUND', message: 'Not found.' });
 }
 
+/** Photos of real people are private uploads, and are never used in a kids story. */
+function allowedReferences<T extends { assetUrl: string }>(references: T[], audienceMode: StoryAudienceMode): T[] {
+  return audienceMode === 'KIDS' ? references.filter((reference) => privateKeyOf(reference.assetUrl) === null) : references;
+}
+
 /** R16-04 — batch worker deps built from a request context (real scene-image path). */
 export async function batchDepsFor(ctx: any): Promise<BatchDeps> {
-  const featureKey = MODEL_FEATURE_KEY['FLUX2' as SupportedModel];
+  const perItemCost = await getFeatureCreditCost(ctx.prisma, MODEL_FEATURE_KEY.FLUX2);
   return {
-    perItemCost: featureKey ? await getFeatureCreditCost(ctx.prisma, featureKey) : 0,
+    perItemCost,
+    // Mirrors the routing and charge in `generateSceneImageAsset`.
+    sceneCosts: async (projectId, sceneIds) => {
+      const costs = new Map<string, number>();
+      if (!isFalCapabilityLive(readFalMediaConfig(), 'imageEdit')) return costs;
+      const editRate = await getFeatureCreditCost(ctx.prisma, MODEL_FEATURE_KEY.FLUX2_EDIT);
+      const scenes = await ctx.prisma.storySceneSeed.findMany({
+        where: { id: { in: sceneIds }, projectId },
+        include: { project: { include: { characterMemory: { orderBy: { createdAt: 'asc' } } } } },
+      });
+      for (const scene of scenes) {
+        const references = allowedReferences(
+          await fetchApprovedReferences(ctx.prisma, characterReferencesFromScene(scene, scene.project.characterMemory)),
+          resolveAudienceMode(ctx, scene.project.audienceMode as StoryAudienceMode),
+        );
+        if (references.length > 0) costs.set(scene.id, referencePictureCredits(editRate, references.length));
+      }
+      return costs;
+    },
     generateScene: async (run, sceneId) => {
       const result: any = await generateSceneImageAsset(ctx, { projectId: run.projectId, sceneId, model: 'FLUX2' as SceneImageModel });
       const asset = result?.asset;
@@ -365,7 +391,8 @@ export async function resolveSceneApprovedReferences(
   for (const n of names) {
     const c = byKey.get(key(n));
     const url = c?.approvedReferenceAssetId ? urlById.get(c.approvedReferenceAssetId) : undefined;
-    if (c && url) approvedReferences[c.name] = url;
+    // These addresses go into the prompt text. A private photo travels only as a picture.
+    if (c && url) { if (privateKeyOf(url) === null) approvedReferences[c.name] = url; }
     else hasDraftReferences = true;
   }
   return { approvedReferences, hasDraftReferences };
@@ -2965,7 +2992,7 @@ async function generateSceneImageAsset(
   // gate BEFORE composing, so the composer knows whether to skip the (non-
   // deterministic) enhancer for the reference-conditioned edit path.
   const sceneChars = characterReferencesFromScene(scene, scene.project.characterMemory);
-  const approvedRefs = await fetchApprovedReferences(ctx.prisma, sceneChars);
+  const approvedRefs = allowedReferences(await fetchApprovedReferences(ctx.prisma, sceneChars), audienceMode);
   const capabilityLive = isFalCapabilityLive(readFalMediaConfig(), 'imageEdit');
   const editLive = approvedRefs.length > 0 && capabilityLive;
 
@@ -3092,7 +3119,10 @@ async function generateSceneImageAsset(
 
   try {
     if (featureKey) {
-        creditsUsed = await deductCredits(ctx.prisma, ctx.user.id, featureKey, generationRef, `Story scene image: ${scene.title}`, creditKeys.sceneImage.charge(asset.id));
+        const amountCredits = imageUrls.length > 1
+          ? referencePictureCredits(await getFeatureCreditCost(ctx.prisma, featureKey), imageUrls.length)
+          : undefined;
+        creditsUsed = await deductCredits(ctx.prisma, ctx.user.id, featureKey, generationRef, `Story scene image: ${scene.title}`, creditKeys.sceneImage.charge(asset.id), { amountCredits });
     }
 
     await trackStoryAnalytics(ctx, {
@@ -5505,11 +5535,13 @@ export const storyRouter = router({
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'Only character references can be attached to a character.' });
       }
 
-      return ctx.prisma.storyCharacterMemory.update({
+      const updated = await ctx.prisma.storyCharacterMemory.update({
         where: { id: character.id },
         data: { approvedReferenceAssetId: asset.id, approvedAt: new Date() },
         select: { id: true, approvedReferenceAssetId: true, approvedAt: true },
       });
+      await removeStoryCasting(ctx.prisma, character.id, asset.id);
+      return updated;
     }),
 
   /** Revoke a character's approved reference. Owner-only; idempotent. */
@@ -5521,11 +5553,13 @@ export const storyRouter = router({
         select: { id: true },
       });
       if (!character) throw new TRPCError({ code: 'NOT_FOUND', message: 'Character not found' });
-      return ctx.prisma.storyCharacterMemory.update({
+      const updated = await ctx.prisma.storyCharacterMemory.update({
         where: { id: character.id },
         data: { approvedReferenceAssetId: null, approvedAt: null },
         select: { id: true, approvedReferenceAssetId: true, approvedAt: true },
       });
+      await removeStoryCasting(ctx.prisma, character.id);
+      return updated;
     }),
 
   /** Reference history for a character (newest first). No raw prompt returned. */
@@ -5541,11 +5575,16 @@ export const storyRouter = router({
       const rows = await ctx.prisma.characterReferenceAsset.findMany({
         where: { characterId: character.id },
         orderBy: { createdAt: 'desc' },
-        select: { id: true, status: true, assetUrl: true, isLatest: true, providerModel: true, createdAt: true },
+        select: { id: true, status: true, assetUrl: true, isLatest: true, providerModel: true, createdAt: true, castMemberId: true },
       });
+      const shown = ctx.isR16 ? rows.filter((r) => privateKeyOf(r.assetUrl) === null) : rows;
       return {
         approvedReferenceAssetId: character.approvedReferenceAssetId,
-        references: rows.map((r) => ({ ...r, isApproved: r.id === character.approvedReferenceAssetId })),
+        references: await Promise.all(shown.map(async (r) => ({
+          ...r,
+          assetUrl: await openPrivateMedia(r.assetUrl, 10 * 60).catch(() => null),
+          isApproved: r.id === character.approvedReferenceAssetId,
+        }))),
       };
     }),
 
@@ -5667,7 +5706,13 @@ export const storyRouter = router({
       const project = await ctx.prisma.storyProject.findFirst({ where: { id: input.projectId, userId: ctx.user.id }, select: { id: true } });
       if (!project) throw new TRPCError({ code: 'NOT_FOUND', message: 'Story project not found' });
       const deps = await batchDepsFor(ctx);
-      return { sceneCount: input.sceneIds.length, perItemCost: deps.perItemCost, estimated: input.sceneIds.length * deps.perItemCost };
+      const costs = await batchSceneCosts(deps, input.projectId, input.sceneIds);
+      return {
+        sceneCount: input.sceneIds.length,
+        // The dearest scene, so "keep going" always raises the limit enough for the next one.
+        perItemCost: Math.max(...costs),
+        estimated: costs.reduce((sum, cost) => sum + cost, 0),
+      };
     }),
 
   resumeBatchRun: protectedProcedure

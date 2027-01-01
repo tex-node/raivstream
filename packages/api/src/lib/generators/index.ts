@@ -29,9 +29,11 @@ import { submitFalFlux2, getFalFlux2Status, cancelFalFlux2 } from './falFlux2';
 import { submitFalKontext, getFalKontextStatus, cancelFalKontext } from './falKontext';
 import { submitFalFlux2Edit, getFalFlux2EditStatus, cancelFalFlux2Edit } from './falFlux2Edit';
 import { submitFalH3Max, getFalH3MaxStatus, cancelFalH3Max } from './falH3Max';
+import { VEED_RENDER_RESOLUTION } from '../generationCost';
 import { submitFalVeed, getFalVeedStatus, cancelFalVeed } from './falVeed';
 import type { GenerationJobError, GenerationJobState } from './jobModel';
 import { getDefaultProviderLimiter, providerIdForModel } from './providerRateLimit';
+import { openPrivateMedia } from '../privateMedia';
 import { breakerFor } from '../resilience/circuitBreaker';
 import { MediaProviderError } from '../mediaProviders';
 
@@ -175,7 +177,8 @@ async function dispatchSubmitGenerationJob(input: GenerateInput): Promise<Genera
     case 'FLUX2_EDIT': {
       const jobId = await submitFalFlux2Edit({
         prompt:       input.prompt,
-        imageUrls:    input.imageUrls ?? [],
+        // Someone cast from the library may be a private photo, which opens only as it is handed over.
+        imageUrls:    await Promise.all((input.imageUrls ?? []).map((url) => openPrivateMedia(url))),
         aspectRatio:  input.aspectRatio,
         seed:         input.seed,
       });
@@ -206,7 +209,7 @@ async function dispatchSubmitGenerationJob(input: GenerateInput): Promise<Genera
       const jobId = await submitFalVeed({
         imageUrl: input.seedImageUrl!,
         audioUrl: input.audioUrl!,
-        resolution: '480p',
+        resolution: VEED_RENDER_RESOLUTION,
       });
       return { providerJobId: jobId };
     }

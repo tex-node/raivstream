@@ -19,7 +19,7 @@
  */
 
 import type { PrismaClient } from '@raivstream/database';
-import { chargeOrThrow, refundCredits, MODEL_FEATURE_KEY } from '../../credits';
+import { chargeOrThrow, refundCredits } from '../../credits';
 import { nextChargeAttempt } from '../../credits/attempts';
 import { CreditCapExceededError, assertWithinCeiling, capStopReason, finalRunStatus, loadRunBudget } from '../../credits/cap';
 import { applySoftenedPrompt, decideAfterRejection, dropReason, netSpendAfterRefund } from './moderationFallback';
@@ -32,6 +32,7 @@ import type { CreativeBibleState } from '../shared/types';
 import { CreativeError } from '../shared/errors';
 import { MediaProviderError } from '../../mediaProviders/types';
 import { routeProduction, type GenerationSpec, type StillSpec, type VideoSpec } from './capabilityRouter';
+import { priceSpec } from './pricing';
 import { buildResumeIndex, resumeKey } from './resumeIndex';
 import { composeWithLook, lookPromptForProduction } from '../look/service';
 import { generateStill, generateVideo, extractLastFrame, type GeneratedMedia } from './generationAdapter';
@@ -308,7 +309,6 @@ async function runCreativeProductionInner(
         }
       }
 
-      const featureKey = spec.kind === 'IMAGE' ? MODEL_FEATURE_KEY.FLUX2 : MODEL_FEATURE_KEY.H3_MAX;
       let lastError: Error | null = null;
       // PRE-FLIGHT (2026-11-06): moderation is free, generation is not. Check the composed prompt
       // BEFORE the ceiling guard and the charge, so a refusal costs nothing and a prompt that can
@@ -350,6 +350,11 @@ async function runCreativeProductionInner(
       }
 
 
+      // Resolved before the charge: the number of reference pictures is part of a still's price.
+      const sceneCharacters = (spec.kind === 'IMAGE' ? spec.characterRefs ?? [] : []) as CreativeCharacterRef[];
+      const referenceImageUrls = sceneCharacters.length ? await resolveCreativeReferences(prisma, project.userId, sceneCharacters, project.id) : [];
+      const { featureKey, credits } = await priceSpec(prisma, spec, referenceImageUrls.length);
+
       let ready = false;
 
       for (let attempt = 1; attempt <= maxAttempts && !ready; attempt += 1) {
@@ -363,22 +368,16 @@ async function runCreativeProductionInner(
           const chargeAttempt = prior ? await nextChargeAttempt(prisma, asset.id) : attempt;
           // Checked BEFORE the charge: the cap refuses the next asset rather than reporting an
           // overrun the ledger already recorded.
-          const rate = featureKey
-            ? ((await prisma.featureCreditRate
-                .findUnique({ where: { featureKey }, select: { creditsPerUnit: true } })
-                .catch(() => null)) as { creditsPerUnit: number } | null)
-            : null;
-          assertWithinCeiling({ runId, ceiling: budget.ceiling, spent: budget.spent, nextCost: rate?.creditsPerUnit ?? 0 });
-          const creditsUsed = featureKey
-            ? await chargeOrThrow(
-                prisma,
-                project.userId,
-                featureKey,
-                ref,
-                `Creative production: ${spec.sceneId} ${spec.kind.toLowerCase()}`,
-                creditKeys.prodAsset.charge(asset.id, chargeAttempt),
-              )
-            : 0;
+          assertWithinCeiling({ runId, ceiling: budget.ceiling, spent: budget.spent, nextCost: credits });
+          const creditsUsed = await chargeOrThrow(
+            prisma,
+            project.userId,
+            featureKey,
+            ref,
+            `Creative production: ${spec.sceneId} ${spec.kind.toLowerCase()}`,
+            creditKeys.prodAsset.charge(asset.id, chargeAttempt),
+            { amountCredits: credits },
+          );
           // Persist the spend so a resumed run starts from it, not from zero.
           if (creditsUsed > 0 && runId) {
             budget = { ...budget, spent: budget.spent + creditsUsed };
@@ -392,9 +391,7 @@ async function runCreativeProductionInner(
             // Identity conditioning (build step 3). Before this, creative stills were
             // text-to-image with no references at all, which is why no creative output
             // could ever clear the identity floor: the pipeline guaranteed the failure.
-            const sceneCharacters = ((spec as StillSpec).characterRefs ?? []) as CreativeCharacterRef[];
             const identityBlock = composeCreativeIdentityBlock(sceneCharacters);
-            const referenceImageUrls = await resolveCreativeReferences(prisma, project.userId, sceneCharacters, project.id);
             // Identity-bearing stills get medium framing by default; a beat may override.
             // A saved look (Phase 5) is composed onto the prompt before identity framing, so the
             // look describes the image and framing still governs how the character is held.
@@ -466,7 +463,7 @@ async function runCreativeProductionInner(
           // are deterministic — never retry. Both fail only this asset (smallest scope).
           const rejected = error instanceof CreativeError && error.code === 'CONTENT_REJECTED';
           const providerFinal = error instanceof MediaProviderError && !error.retryable;
-          if (creditsUsed > 0 && featureKey) {
+          if (creditsUsed > 0) {
             await refundCredits(prisma, project.userId, creditsUsed, featureKey, ref, 'Creative production failed', creditKeys.prodAsset.refund(asset.id, chargeAttempt)).catch(() => undefined);
             // A refunded charge must not count against the ceiling: the money went back, so the
             // run's NET spend drops with it.

@@ -397,7 +397,7 @@ export class OutputService {
    */
   async publish(
     prisma: PrismaClient,
-    input: { projectId: string; userId: string; outputId: string; title: string; isKidsSafe?: boolean },
+    input: { projectId: string; userId: string; outputId: string; title: string; description?: string; isKidsSafe?: boolean },
   ): Promise<{ videoId: string; created: boolean }> {
     if (!isCreativeOutputEnabled()) throw new CreativeError('CREATIVE_DISABLED', 'Raivstream 5.0 output is not enabled.');
     const project = await prisma.creativeProject.findFirst({ where: { id: input.projectId, userId: input.userId } });
@@ -420,7 +420,7 @@ export class OutputService {
       select: { id: true, status: true },
     });
     if (!version || approved?.status !== 'APPROVED') {
-      throw new CreativeError('PLAN_NOT_APPROVED', 'Approve the version before publishing its output.');
+      throw new CreativeError('PLAN_NOT_APPROVED', 'Approve the version before publishing. In the Approval section, press Approve next to Creative.');
     }
 
     // A commercial is gated on ITS contract, never the story contract (operator decision 2026-11-17: replace and gate). Three states - a pass publishes, a missing
@@ -476,6 +476,8 @@ export class OutputService {
       data: {
         creatorId: input.userId,
         title: input.title.trim().slice(0, 100),
+        description: input.description,
+        aspectRatio: output.format === 'LANDSCAPE' ? '16:9' : output.format === 'SQUARE' ? '1:1' : '9:16',
         thumbnailUrl: output.thumbnailUrl ?? output.assetUrl,
         mp4Url: output.assetUrl,
         duration: Math.max(1, Math.round(output.durationSeconds ?? 5)),

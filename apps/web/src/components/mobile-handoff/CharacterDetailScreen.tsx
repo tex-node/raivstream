@@ -3,6 +3,8 @@
 import { Shell } from '@/components/layout/Shell';
 import { Accordion, Skeleton, optionLabel } from '@/components/mobile/primitives';
 import { gradientPlaceholder } from '@/lib/mobileFormat';
+import { CastPicker } from '@/components/cast/CastPicker';
+import { SaveToCast } from '@/components/cast/SaveToCast';
 import { trpc } from '@/lib/trpc';
 import { useUser } from '@/lib/auth';
 import { useR16 } from '@/lib/r16';
@@ -126,7 +128,12 @@ export function CharacterDetailScreen({ projectId, characterId }: { projectId: s
           {/* Reference approval is available to all audiences (un-gated from R16)
               so non-R16 projects can build the canonical reference that Track D
               Layer 1 conditions scene generation on. */}
-          <CharacterReferencePanel characterId={character.id} name={character.name} />
+          <CharacterReferencePanel
+            characterId={character.id}
+            name={character.name}
+            projectId={projectId}
+            castChoice={isR16 ? 'none' : (workspaceQuery.data as any)?.project?.audienceMode === 'KIDS' ? 'drawn-only' : 'everyone'}
+          />
           {/* Track D Layer 2 — locked identity block (all audiences). */}
           <CharacterIdentityPanel
             characterId={character.id}
@@ -144,20 +151,36 @@ export function CharacterDetailScreen({ projectId, characterId }: { projectId: s
  * R16-03 — canonical reference for a character. Plain copy, no prompt/provider/
  * model/credit terms. The latest READY reference is shown; approval is explicit.
  */
-function CharacterReferencePanel({ characterId, name }: { characterId: string; name: string }) {
+function CharacterReferencePanel({ characterId, name, projectId, castChoice }: {
+  characterId: string;
+  name: string;
+  projectId: string;
+  /** My cast is not offered on the kids site, and a kids story never uses photos of real people. */
+  castChoice: 'none' | 'drawn-only' | 'everyone';
+}) {
   const utils = trpc.useUtils();
-  const list = trpc.story.listCharacterReferences.useQuery({ characterId });
+  // A real person's photo is shown through a link that lasts 10 minutes.
+  const list = trpc.story.listCharacterReferences.useQuery({ characterId }, { refetchInterval: 8 * 60_000 });
   const refetch = () => utils.story.listCharacterReferences.invalidate({ characterId });
   const gen = trpc.story.generateCharacterReference.useMutation({ onSuccess: refetch });
   const approve = trpc.story.approveCharacterReference.useMutation({ onSuccess: refetch });
   const revoke = trpc.story.revokeCharacterApproval.useMutation({ onSuccess: refetch });
 
+  const cast = trpc.creative.cast.library.castInStory.useMutation({
+    onSuccess: () => Promise.all([
+      refetch(),
+      // Casting also changes the words that describe the character.
+      utils.story.getWorkspace.invalidate({ projectId }),
+      utils.story.previewCharacterIdentity.invalidate({ characterId }),
+    ]),
+  });
+
   const refs = list.data?.references ?? [];
   const approved = refs.find((r) => r.isApproved) ?? null;
   const latestReady = refs.find((r) => r.status === 'READY') ?? null;
   const shown = approved ?? latestReady;
-  const busy = gen.isPending || approve.isPending || revoke.isPending;
-  const err = gen.error || approve.error || revoke.error;
+  const busy = gen.isPending || approve.isPending || revoke.isPending || cast.isPending;
+  const err = gen.error || approve.error || revoke.error || cast.error;
   const btn = { fontSize: 12.5, padding: '9px 13px' } as const;
 
   return (
@@ -197,7 +220,15 @@ function CharacterReferencePanel({ characterId, name }: { characterId: string; n
             Remove
           </button>
         )}
+        {castChoice !== 'none' && approved && !approved.castMemberId && (
+          <SaveToCast key={approved.id} assetId={approved.id} className="noc-btn-outline" style={btn} />
+        )}
       </div>
+      {castChoice !== 'none' && (
+        <div style={{ marginTop: 8 }}>
+          <CastPicker role={name} drawnOnly={castChoice === 'drawn-only'} disabled={busy} onPick={(memberId) => cast.mutate({ characterId, memberId })} className="noc-btn-outline" style={btn} />
+        </div>
+      )}
       {err && <p style={{ fontSize: 12.5, color: '#e35d5d', marginTop: 6 }}>{err.message}</p>}
     </div>
   );

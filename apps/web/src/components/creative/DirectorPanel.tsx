@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { FilmPrice } from './FilmPrice';
 import { trpc } from '@/lib/trpc';
 import { productionStartError } from './errorMessages';
 import { useEffect, useRef } from 'react';
@@ -114,7 +115,8 @@ export function DirectorPanel({ projectId }: { projectId: string }) {
     if (resolution.file) {
       try {
         const { uploadUrl, key } = await requestUpload.mutateAsync({ projectId, fileName: resolution.fileName ?? resolution.file.name, contentType: resolution.file.type || 'image/jpeg' });
-        await fetch(uploadUrl, { method: 'PUT', body: resolution.file, headers: { 'Content-Type': resolution.file.type || 'image/jpeg' } });
+        const put = await fetch(uploadUrl, { method: 'PUT', body: resolution.file, headers: { 'Content-Type': resolution.file.type || 'image/jpeg' } });
+        if (!put.ok) throw new Error(`Upload failed (${put.status})`);
         await confirmAttachment.mutateAsync({ projectId, key, label: requiredAction?.contextType ?? 'Source', kind: resolution.file.type.startsWith('video') ? 'video' : 'image' });
       } catch {
         // errors surfaced via mutation error state
@@ -271,6 +273,7 @@ export function DirectorPanel({ projectId }: { projectId: string }) {
           <p className="text-sm font-bold text-[var(--noc-blue)]">
             Applied. {applied.affectedSceneIds.length} scene{applied.affectedSceneIds.length === 1 ? '' : 's'} will be regenerated — everything else stays exactly as it is.
           </p>
+          <FilmPrice projectId={projectId} className="mt-2" />
           <button
             type="button"
             disabled={produce.isPending}

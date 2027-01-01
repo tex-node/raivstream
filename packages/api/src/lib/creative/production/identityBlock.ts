@@ -14,6 +14,7 @@
  * project type needs a character that cannot be a story character, so the smaller
  * build is also the correct one.
  */
+import { createHash } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@raivstream/database';
 import { composeIdentityBlock } from '../../story/characterIdentity';
 
@@ -65,7 +66,7 @@ export function withIdentityBlock(prompt: string, identityBlock: string): string
  * `userId`; rows that were backfilled with one match on it. An empty id throws: Prisma drops an
  * undefined condition, which would widen the filter instead of narrowing it.
  */
-async function ownedReferences(prisma: PrismaClient, userId: string): Promise<Prisma.CharacterReferenceAssetWhereInput> {
+export async function ownedReferences(prisma: PrismaClient, userId: string): Promise<Prisma.CharacterReferenceAssetWhereInput> {
   if (!userId) throw new Error('REFERENCE_OWNER_REQUIRED');
   const projects = await prisma.creativeProject.findMany({ where: { userId }, select: { id: true } });
   return {
@@ -90,16 +91,25 @@ export function castOf(characters: CreativeCharacterRef[]): { pictured: Creative
 
 export interface FoundReference {
   id: string;
+  /** May be a private reference. Generators open it; anything shown on screen must open it first. */
   url: string;
   projectId: string;
   approved: boolean;
+  castMemberId: string | null;
 }
+
+/** People drawn for the cast library belong to no film. They are kept under this stand-in project id. */
+export const libraryScope = (userId: string): string =>
+  `cast-library-${createHash('sha256').update(userId).digest('hex').slice(0, 24)}`;
 
 /**
  * The one picture to use for each name, from the owner's own stories and films.
  *
  * Order: approved in this film, approved elsewhere, then the newest unapproved one. The Cast step shows
  * this same choice, so what a creator approves is what production follows.
+ *
+ * Someone cast from the library counts only in the project they were cast in: a shared name must never
+ * put a real person's face, or a stranger's, into another film.
  *
  * A creative project cannot own a StoryCharacterMemory, so its rows carry only `characterName` and their
  * own `approvedAt`; a story's approval is recorded on the character. Both are matched.
@@ -108,12 +118,15 @@ export async function findReferences(
   prisma: PrismaClient,
   input: { userId: string; projectId?: string; names: string[] },
 ): Promise<Map<string, FoundReference>> {
+  const owned = await ownedReferences(prisma, input.userId);
   const rows = await prisma.characterReferenceAsset.findMany({
     where: {
       assetUrl: { not: null },
       status: 'READY',
+      projectId: { not: libraryScope(input.userId) },
       AND: [
-        await ownedReferences(prisma, input.userId),
+        owned,
+        { OR: [{ castMemberId: null }, ...(input.projectId ? [{ projectId: input.projectId }] : [])] },
         { OR: [{ character: { name: { in: input.names } } }, { characterName: { in: input.names } }] },
       ],
     },
@@ -124,6 +137,7 @@ export async function findReferences(
       projectId: true,
       characterName: true,
       approvedAt: true,
+      castMemberId: true,
       character: { select: { name: true, approvedReferenceAssetId: true } },
     },
   });
@@ -137,7 +151,7 @@ export async function findReferences(
     const current = best.get(name);
     // Rows are newest first, so an equal rank keeps the newer picture.
     if (!current || rank < current.rank) {
-      best.set(name, { rank, reference: { id: row.id, url: row.assetUrl, projectId: row.projectId, approved } });
+      best.set(name, { rank, reference: { id: row.id, url: row.assetUrl, projectId: row.projectId, approved, castMemberId: row.castMemberId ?? null } });
     }
   }
   return new Map([...best].map(([name, entry]) => [name, entry.reference]));

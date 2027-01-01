@@ -1,7 +1,6 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { randomUUID } from 'node:crypto';
 import { logPreProjectStage } from '../../lib/creative/stageLog';
 import { creativeProcedure, router } from '../../trpc';
 import { autoProductionDeps, runAutoProduction } from '../../lib/creative/auto/run';
@@ -9,20 +8,11 @@ import { projectService } from '../../lib/creative/project/service';
 import { memoryService } from '../../lib/creative/memory/service';
 import { isCreativeEnabled } from '../../lib/creative/featureFlags';
 import { CreativeError } from '../../lib/creative/shared/errors';
+import { createPrivateUpload, privateBucketName, privateRef, projectSourceFolder } from '../../lib/privateMedia';
 import { CREATIVE_MEMORY_KINDS, CREATIVE_PROJECT_STATUSES, CREATIVE_PROJECT_TYPES } from '../../lib/creative/shared/types';
 import { saveHomerState, saveDirectingDecisions } from '../../lib/homer/repository';
 import type { HomerStoryState } from '../../lib/homer/types';
 import type { HomerCreativeDecision } from '../../lib/homer/directingTypes';
-
-function getR2Client() {
-  return new S3Client({
-    region: 'auto',
-    endpoint: process.env.R2_ENDPOINT!,
-    credentials: { accessKeyId: process.env.R2_ACCESS_KEY_ID!, secretAccessKey: process.env.R2_SECRET_ACCESS_KEY! },
-    requestChecksumCalculation: 'WHEN_REQUIRED',
-    responseChecksumValidation: 'WHEN_REQUIRED',
-  });
-}
 
 function toTrpcError(error: unknown, fallback: string): TRPCError {
   if (error instanceof CreativeError) {
@@ -176,8 +166,8 @@ export const creativeProjectRouter = router({
     }),
 
   /**
-   * Step 1 of reference-asset upload: return a presigned R2 PUT URL.
-   * The client PUTs the file directly to R2, then calls confirmAttachment.
+   * Step 1 of reference-asset upload: a link to put the file in private storage.
+   * The client PUTs the file directly, then calls confirmAttachment.
    */
   requestAttachmentUpload: creativeProcedure
     .input(z.object({
@@ -189,13 +179,10 @@ export const creativeProjectRouter = router({
       try {
         const project = await ctx.prisma.creativeProject.findFirst({ where: { id: input.projectId, userId: ctx.user.id } });
         if (!project) throw new CreativeError('PROJECT_NOT_FOUND', 'Creative project not found.');
-        if (!process.env.R2_BUCKET_NAME || !process.env.R2_ENDPOINT) {
-          throw new CreativeError('CREATIVE_DISABLED', 'Storage not configured.');
-        }
-        const ext = input.fileName.split('.').pop() ?? 'bin';
-        const key = `creative-projects/${input.projectId}/sources/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-        const r2 = getR2Client();
-        const uploadUrl = await getSignedUrl(r2, new PutObjectCommand({ Bucket: process.env.R2_BUCKET_NAME, Key: key, ContentType: input.contentType }), { expiresIn: 3600 });
+        if (!privateBucketName()) throw new CreativeError('CREATIVE_DISABLED', 'Private storage for pictures is not set up.');
+        const ext = /\.([a-z0-9]{1,8})$/i.exec(input.fileName)?.[1]?.toLowerCase() ?? 'bin';
+        const key = `${projectSourceFolder(input.projectId)}${randomUUID()}.${ext}`;
+        const { uploadUrl } = await createPrivateUpload(key, input.contentType);
         return { uploadUrl, key };
       } catch (error) {
         throw toTrpcError(error, 'Could not prepare upload.');
@@ -217,8 +204,11 @@ export const creativeProjectRouter = router({
       try {
         const project = await ctx.prisma.creativeProject.findFirst({ where: { id: input.projectId, userId: ctx.user.id }, include: { brief: true } });
         if (!project) throw new CreativeError('PROJECT_NOT_FOUND', 'Creative project not found.');
-        if (!process.env.R2_PUBLIC_URL) throw new CreativeError('CREATIVE_DISABLED', 'Storage not configured.');
-        const url = `${process.env.R2_PUBLIC_URL}/${input.key}`;
+        // The key comes from the client: only this project's own folder may be attached to it.
+        if (!input.key.startsWith(projectSourceFolder(input.projectId)) || input.key.includes('..')) {
+          throw new CreativeError('PROJECT_NOT_FOUND', 'That file does not belong to this project.');
+        }
+        const url = privateRef(input.key);
         const existing = Array.isArray((project.brief as Record<string, unknown> | null)?.attachments)
           ? ((project.brief as Record<string, unknown>)?.attachments as Array<Record<string, unknown>>)
           : [];

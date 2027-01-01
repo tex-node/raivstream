@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { seriesService } from '../series/service';
 import { seriesCanonService } from '../series/canon';
 import { seriesMemoryService } from '../series/memory';
@@ -71,6 +71,7 @@ function prismaMock(initial: { plan?: any; canon?: any }) {
       create: async ({ data }: any) => { const b = { id: `b${bibles.length + 1}`, ...data }; bibles.push(b); return b; },
       upsert: async ({ update }: any) => ({ id: 'b1', ...update }),
     },
+    characterReferenceAsset: { findMany: vi.fn(async () => []) },
     creativeBrief: { create: async ({ data }: any) => ({ id: 'br1', ...data }) },
     creativeVersion: {
       findFirst: async () => versions[versions.length - 1] ?? null,
@@ -128,6 +129,7 @@ describe('creative series', () => {
     await seriesService.canon.update(prisma as never, { seriesId: series.id, canon: CANON });
     const ep1 = await seriesService.createEpisode(prisma as never, { seriesId: series.id, userId: 'u1', prompt: 'episode one' });
     const ep2 = await seriesService.createEpisode(prisma as never, { seriesId: series.id, userId: 'u1', prompt: 'episode two' });
+    expect(prisma.characterReferenceAsset.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ characterName: { in: ['Amara'] } }) }));
     const updated1 = await seriesService.updateEpisode(prisma as never, { episodeId: ep1.episode.id, userId: 'u1', state: { wardrobe: { color: 'blue' }, emotionalState: 'hopeful' } });
     const updated2 = await seriesService.updateEpisode(prisma as never, { episodeId: ep2.episode.id, userId: 'u1', state: { wardrobe: { color: 'red' }, emotionalState: 'torn' } });
     expect(updated1.state?.wardrobe?.color).toBe('blue');
