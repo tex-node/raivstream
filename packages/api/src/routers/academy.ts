@@ -1,6 +1,8 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { router, protectedProcedure, type Context } from '../trpc';
+import { findAcademyVideo, listAcademyVideos } from '../lib/academyVideos';
+import { selectStorybookImageForScene } from '../lib/creativeCritic/storybookSelection';
 import { FILMMAKING_COURSE_TEMPLATE, FINAL_PROJECT_RUBRIC } from '../lib/academyTemplates';
 import { CREATOR_COURSE_TEMPLATE } from '../lib/creatorAcademyTemplate';
 import { RUSH_CONTROLS_COURSE_TEMPLATE } from '../lib/creative/academy/rushAcademyTemplate';
@@ -832,7 +834,8 @@ export const academyRouter = router({
     .input(z.object({
       assignmentId: z.string(),
       projectId: z.string().optional(),
-      submittedAssetId: z.string().optional(),
+      /** A video from `listStudentVideos`. Null removes the one handed in before; leaving it out keeps it. */
+      submittedAssetId: z.string().max(200).nullish(),
       submissionText: z.string().max(8000).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
@@ -878,6 +881,13 @@ export const academyRouter = router({
       if (assignment.maximumAttempts && latest && latest.attemptNumber >= assignment.maximumAttempts && latest.status !== 'DRAFT') {
         throw new TRPCError({ code: 'FORBIDDEN', message: 'Maximum submission attempts reached.' });
       }
+      if (input.submittedAssetId) {
+        // Kids stories are filtered when they are made; other videos are not.
+        if (ctx.isR16) throw new TRPCError({ code: 'BAD_REQUEST', message: 'In R16, hand in a story you made in R16.' });
+        if (!await findAcademyVideo(ctx.prisma, ctx.user.id, input.submittedAssetId)) {
+          throw new TRPCError({ code: 'FORBIDDEN', message: 'Choose one of your own finished videos. It may have been deleted.' });
+        }
+      }
       const snapshot = input.projectId ? await buildSubmissionSnapshot(ctx, input.projectId) : null;
       const nextStatus = latest?.status === 'REVISION_REQUESTED' ? 'RESUBMITTED' : 'SUBMITTED';
       const submission = latest?.status === 'DRAFT' || latest?.status === 'REVISION_REQUESTED'
@@ -920,7 +930,23 @@ export const academyRouter = router({
     .input(z.object({ submissionId: z.string() }))
     .query(async ({ ctx, input }) => {
       const result = await getSubmissionWithAccess(ctx, input.submissionId);
-      return { ...result.submission, reviewer: result.reviewer };
+      const { submission } = result;
+      // The workspace and Storybook open only for the story's owner, so a teacher reads the story here.
+      const storyPages = (submission.project?.sceneSeeds ?? []).map((scene: any) => ({
+        id: scene.id,
+        title: scene.title,
+        description: scene.description,
+        imageUrl: selectStorybookImageForScene(scene).imageUrl ?? null,
+      }));
+      return {
+        ...submission,
+        reviewer: result.reviewer,
+        storyPages,
+        /** Null with `submittedAssetId` set means the student's video is gone. */
+        video: submission.submittedAssetId
+          ? await findAcademyVideo(ctx.prisma, submission.studentId, submission.submittedAssetId)
+          : null,
+      };
     }),
 
   addComment: protectedProcedure
@@ -997,6 +1023,9 @@ export const academyRouter = router({
       await trackAcademy(ctx, eventByStatus[input.status] ?? 'submission_reviewed', { submissionId: input.submissionId, assignmentId: submission.assignmentId, status: input.status });
       return updated;
     }),
+
+  /** Finished videos the signed-in student can hand in. */
+  listStudentVideos: protectedProcedure.query(({ ctx }) => (ctx.isR16 ? [] : listAcademyVideos(ctx.prisma, ctx.user.id))),
 
   listStudentProjects: protectedProcedure.query(({ ctx }) =>
     (ctx.prisma as any).storyProject.findMany({

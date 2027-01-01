@@ -145,7 +145,9 @@ Times are teaching time. Add one 10 minute break before the main lab.
 
 Each assignment has a 100 point rubric that students can see. Mark the thinking, not how polished the AI output looks, because students cannot fully control that.
 
-Adverts, UGC videos and avatars are handed in as a link with notes. Story work is handed in by attaching the Story Playground project.
+Students choose a finished Raivstream video under **Your video** and add notes. It plays on the submission page, and you can watch it even if it is not public. A phone video is uploaded to Raivstream first. A pasted link still works for anything else. Story work is handed in by attaching the Story Playground project, and you can read the story and see its pictures on the same page.
+
+If a student deletes a video after handing it in, you can no longer play it, so mark the work before asking anyone to tidy up.
 
 ## Product gaps
 

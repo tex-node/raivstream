@@ -100,6 +100,12 @@ describe('every control the lessons name exists', () => {
   const WORKSPACE = 'apps/web/src/app/story-playground/[projectId]/page.tsx';
   const NEW_STORY = 'apps/web/src/app/story-playground/new/page.tsx';
   const NAV = 'apps/web/src/components/layout/navConfig.ts';
+  it('sends video assignments to the picker on the assignment page', () => {
+    const page = readRepoFile('apps/web/src/app/academy/classes/[classId]/assignments/[assignmentId]/page.tsx');
+    expect(page).toContain('Your video');
+    for (const assignment of CREATOR_COURSE_TEMPLATE.assignments.slice(1)) expect(assignment.instructions).toContain('under Your video');
+  });
+
   // [words in the lessons, words in the interface, file]
   it.each([
     ['Story Playground', 'Story Playground', NAV],
@@ -134,6 +140,7 @@ describe('every control the lessons name exists', () => {
     ['Take a photo', 'Take a photo', 'apps/web/src/components/media/PicturePicker.tsx'],
     ['Delete all my uploads', 'Delete all my uploads', 'apps/web/src/components/media/MyAvatar.tsx'],
     ['Save as My avatar', 'Save as My avatar', 'apps/web/src/components/media/MyAvatar.tsx'],
+    ['untick Public', '>Public</span>', 'apps/web/src/app/upload/page.tsx'],
     ['Publish to Feed', 'Publish to Feed', 'apps/web/src/components/creative/FilmActions.tsx'],
     ['consent sentence', 'I confirm I have the rights and consent', 'apps/web/src/app/avatar/page.tsx'],
   ])('%s', (taught, marker, file) => {
