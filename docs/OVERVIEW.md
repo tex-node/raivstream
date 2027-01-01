@@ -80,7 +80,7 @@ docs/         architecture.md, product_roadmap.md, OVERVIEW.md, adr/
 | Payments | Paystack (NGN), Stripe (USD); credit ledger + DB-configurable feature rates |
 | Proxy / TLS | Caddy |
 | Media providers | fal.ai (FLUX2, MiniMax H3, VEED); legacy RunPod/xAI/Kling/Gemini adapters retained |
-| AI | Claude (narrative), GPT-4o (manifest structurer), OpenAI moderation, ElevenLabs TTS, Gemini (Lyria music) |
+| AI | Claude (narrative), GPT-4o (manifest structurer), OpenAI moderation, ElevenLabs TTS, Mureka 9 on fal.ai (music) |
 | Local processing | ffmpeg/ffprobe (movie render worker, last-frame extraction, audio mix) |
 
 ### 3.3 The API surface (`packages/api/src/routers`)
@@ -118,7 +118,7 @@ retryCount/errorCode/resolution; credits are reserved/settled atomically with re
 - **Shot clips** — `lib/shotClipEngine.ts` `buildShotClipPlan` + `story.generateSceneShotClips`
   chain (last-frame seeding, resumable).
 - **Audio** — `lib/audioPlanning.ts` (AudioPerformancePlan/cues), `lib/audioMixing.ts`
-  (deterministic mix filter graph), `lib/elevenLabsTts.ts` (speech), `lib/lyriaMusic.ts`
+  (deterministic mix filter graph), `lib/elevenLabsTts.ts` (speech), `lib/generators/music.ts`
   (music), all consumed by the movie render worker.
 - **Movie render** — `lib/movieRenderWorker.ts` ffmpeg worker: render shots (stills or clips),
   assemble with xfade/concat, mix audio (narration + music + native SFX), verify duration/

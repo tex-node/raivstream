@@ -37,8 +37,8 @@ afterEach(() => {
 });
 
 function enableMusic() {
-  vi.stubEnv('LYRIA_MUSIC_ENABLED', 'true');
-  vi.stubEnv('GEMINI_API_KEY', 'test-key');
+  vi.stubEnv('MUSIC_GENERATION_ENABLED', 'true');
+  vi.stubEnv('FAL_KEY', 'test-key');
 }
 
 describe('narrateLongFilm score', () => {
@@ -78,8 +78,8 @@ describe('narrateLongFilm score', () => {
   });
 
   it('refuses when music is not enabled, before any charge', async () => {
-    vi.stubEnv('LYRIA_MUSIC_ENABLED', 'false');
-    vi.stubEnv('GEMINI_API_KEY', 'test-key');
+    vi.stubEnv('MUSIC_GENERATION_ENABLED', 'false');
+    vi.stubEnv('FAL_KEY', 'test-key');
     const { prisma } = fakePrisma();
     const d = deps() as any;
 

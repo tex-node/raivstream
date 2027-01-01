@@ -3,7 +3,7 @@
  *
  * Tests:
  *   Part 1: Service TOCTOU guard — P2002 on cue create → CONFLICT + refund
- *   Part 2: Service cue cleanup — unmaterialised cue deleted on Lyria failure
+ *   Part 2: Service cue cleanup — unmaterialised cue deleted on Mureka failure
  *   Part 3: creativeAudioRouter — ownership checks, wiring, null-service guard
  *
  * No live provider calls. All external dependencies mocked.
@@ -18,18 +18,18 @@ import { creativeAudioRouter } from '../../../routers/creative/audio';
 
 const mocks = vi.hoisted(() => ({
   generateMusic:            vi.fn<() => Promise<{ audio: Buffer; mimeType: string }>>(),
-  isLyriaMusicEnabled:      vi.fn<() => boolean>(() => true),
-  lyriaModelId:             vi.fn<() => string>(() => 'lyria-3-clip-preview'),
+  isMusicAvailable:      vi.fn<() => boolean>(() => true),
+  MUSIC_MODEL: 'test-model',
   uploadBufferToR2:         vi.fn<() => Promise<string | null>>(),
   resolveFeatureCreditRate: vi.fn<() => Promise<{ configured: boolean; cost: number; errorCode: string | null }>>(),
   deductCredits:            vi.fn<() => Promise<number>>(),
   refundCredits:            vi.fn<() => Promise<void>>(),
 }));
 
-vi.mock('../../generators/lyriaMusic', () => ({
+vi.mock('../../generators/music', () => ({
   generateMusic:       mocks.generateMusic,
-  isLyriaMusicEnabled: mocks.isLyriaMusicEnabled,
-  lyriaModelId:        mocks.lyriaModelId,
+  isMusicAvailable: mocks.isMusicAvailable,
+  MUSIC_MODEL: 'test-model',
 }));
 
 vi.mock('../../r2', () => ({
@@ -155,8 +155,7 @@ function makePrisma(overrides: {
 function setupHappyPath() {
   process.env.RAIVSTREAM_5_ENABLED       = 'true';
   process.env.RAIVSTREAM_5_AUDIO_ENABLED = 'true';
-  mocks.isLyriaMusicEnabled.mockReturnValue(true);
-  mocks.lyriaModelId.mockReturnValue('lyria-3-clip-preview');
+  mocks.isMusicAvailable.mockReturnValue(true);
   mocks.resolveFeatureCreditRate.mockResolvedValue({ configured: true, cost: 100, errorCode: null });
   mocks.deductCredits.mockResolvedValue(100);
   mocks.refundCredits.mockResolvedValue(undefined);
@@ -198,15 +197,15 @@ describe('Phase 6D — Orphaned unmaterialised cue detection', () => {
   });
 
   it('two sequential requests after a cleanup failure: second retry always throws CONFLICT before deduct', async () => {
-    // Simulate: first request succeeds at cue creation but fails at Lyria AND delete also fails.
+    // Simulate: first request succeeds at cue creation but fails at Mureka AND delete also fails.
     // The orphaned cue now blocks all future requests at the idempotency check.
-    mocks.generateMusic.mockRejectedValue(new Error('Lyria 503'));
+    mocks.generateMusic.mockRejectedValue(new Error('Mureka 503'));
     const prisma = makePrisma();
     type CueMock = { audioCue: { delete: ReturnType<typeof vi.fn> } };
     (prisma as unknown as CueMock).audioCue.delete.mockRejectedValue(new Error('delete failed'));
 
-    // First request: creates cue, Lyria fails, delete fails → throws Lyria error, cue left orphaned
-    await expect(generateMusicForVersion(prisma, BASE_INPUT)).rejects.toThrow('Lyria 503');
+    // First request: creates cue, Mureka fails, delete fails → throws Mureka error, cue left orphaned
+    await expect(generateMusicForVersion(prisma, BASE_INPUT)).rejects.toThrow('Mureka 503');
     const firstDeductCount = mocks.deductCredits.mock.calls.length; // 1 deduct, 1 refund
 
     // Now the orphaned cue is "in the DB" — simulate by updating the findFirst mock
@@ -236,8 +235,8 @@ describe('Phase 6D — Concurrent two-request race', () => {
   beforeEach(setupHappyPath);
   afterEach(teardown);
 
-  it('two concurrent requests: only one Lyria call, only one permanent charge (the P2002 loser never charges or refunds)', async () => {
-    // Request A: succeeds at audioCue.create (gets the index lock), proceeds to Lyria.
+  it('two concurrent requests: only one Mureka call, only one permanent charge (the P2002 loser never charges or refunds)', async () => {
+    // Request A: succeeds at audioCue.create (gets the index lock), proceeds to Mureka.
     // Request B: P2002 from audioCue.create (index already held by A), refunds immediately.
     //
     // We simulate concurrency sequentially: both requests share the same prisma mock but
@@ -258,7 +257,7 @@ describe('Phase 6D — Concurrent two-request race', () => {
     expect(resultB.status).toBe('rejected');
     expect((resultB as PromiseRejectedResult).reason).toMatchObject({ code: 'CONFLICT' });
 
-    // Lyria was called exactly once (only by request A).
+    // Mureka was called exactly once (only by request A).
     expect(mocks.generateMusic).toHaveBeenCalledTimes(1);
 
     // Net credit accounting: only A reaches the charge site (per-cue key); B fails the
@@ -337,11 +336,11 @@ describe('Phase 6D — Service cue cleanup on provider failure', () => {
   beforeEach(setupHappyPath);
   afterEach(teardown);
 
-  it('deletes the unmaterialised cue when Lyria throws (unlocks the track for retry)', async () => {
-    mocks.generateMusic.mockRejectedValue(new Error('Lyria 503'));
+  it('deletes the unmaterialised cue when Mureka throws (unlocks the track for retry)', async () => {
+    mocks.generateMusic.mockRejectedValue(new Error('Mureka 503'));
     const prisma = makePrisma();
 
-    await expect(generateMusicForVersion(prisma, BASE_INPUT)).rejects.toThrow('Lyria 503');
+    await expect(generateMusicForVersion(prisma, BASE_INPUT)).rejects.toThrow('Mureka 503');
     type CueMock = { audioCue: { delete: ReturnType<typeof vi.fn> } };
     expect((prisma as unknown as CueMock).audioCue.delete).toHaveBeenCalledWith(
       { where: { id: CUE_ID } },
@@ -360,7 +359,7 @@ describe('Phase 6D — Service cue cleanup on provider failure', () => {
     );
   });
 
-  it('rethrows the original Lyria error even when cue delete also fails', async () => {
+  it('rethrows the original Mureka error even when cue delete also fails', async () => {
     mocks.generateMusic.mockRejectedValue(new Error('provider down'));
     const prisma = makePrisma();
     type CueMock = { audioCue: { delete: ReturnType<typeof vi.fn> } };
@@ -369,8 +368,8 @@ describe('Phase 6D — Service cue cleanup on provider failure', () => {
     await expect(generateMusicForVersion(prisma, BASE_INPUT)).rejects.toThrow('provider down');
   });
 
-  it('refunds credits when Lyria throws', async () => {
-    mocks.generateMusic.mockRejectedValue(new Error('Lyria 500'));
+  it('refunds credits when Mureka throws', async () => {
+    mocks.generateMusic.mockRejectedValue(new Error('Mureka 500'));
     const prisma = makePrisma();
 
     await expect(generateMusicForVersion(prisma, BASE_INPUT)).rejects.toThrow();
@@ -454,7 +453,7 @@ describe('Phase 6D — creativeAudioRouter.generateMusic', () => {
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
-  it('succeeds end-to-end when all checks pass and Lyria returns audio', async () => {
+  it('succeeds end-to-end when all checks pass and Mureka returns audio', async () => {
     const prisma = makePrisma();
     const caller = creativeAudioRouter.createCaller(
       { user: mockUser, isR16: false, userId: USER_ID, prisma } as never,
@@ -477,7 +476,7 @@ describe('Phase 6D — creativeAudioRouter.generateMusic', () => {
     ).rejects.toMatchObject({ code: 'CONFLICT' });
   });
 
-  it('passes creatorInstructions through to Lyria prompt', async () => {
+  it('passes creatorInstructions through to Mureka prompt', async () => {
     const prisma = makePrisma();
     const caller = creativeAudioRouter.createCaller(
       { user: mockUser, isR16: false, userId: USER_ID, prisma } as never,

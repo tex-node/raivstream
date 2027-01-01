@@ -66,7 +66,7 @@ import {
 } from '../lib/movieRenderPlanning';
 import { queueMovieRenderJob } from '../lib/movieRenderWorker';
 import { synthesizeSpeech, elevenLabsApiKey, isElevenLabsTtsEnabled, elevenLabsDefaultVoiceId, elevenLabsModelId, listElevenLabsVoices, ELEVENLABS_CURATED_VOICES } from '../lib/generators/elevenLabsTts';
-import { generateMusic as generateLyriaMusic, geminiApiKey, isLyriaMusicEnabled, lyriaModelId } from '../lib/generators/lyriaMusic';
+import { generateMusic, isMusicAvailable, MUSIC_MODEL } from '../lib/generators/music';
 import { buildAudioBlueprint, combineRenderHash, hashAudioBlueprint, nextAudioVersionFromExisting, summarizeUnmaterializedSpeechCues } from '../lib/audioPlanning';
 import { GENERATION_PROMPT_MAX_LENGTH, NEGATIVE_PROMPT_MAX_LENGTH } from './generation';
 import {
@@ -9030,7 +9030,7 @@ export const storyRouter = router({
 
   /**
    * Phase B — R16 background music generation (fail-closed).
-   * Derives a music brief from the StoryProject and calls Lyria to generate
+   * Derives a music brief from the StoryProject and calls the music provider to generate
    * a background track. Returns null (no charge) if the feature flag is off
    * or if the story:background_music credit rate is not configured.
    * Stores the result URL on StoryProject.backgroundMusicUrl; idempotent —
@@ -9061,7 +9061,7 @@ export const storyRouter = router({
       }
 
       // Fail-closed: feature flag check.
-      if (!isLyriaMusicEnabled() || !geminiApiKey()) {
+      if (!isMusicAvailable()) {
         return { backgroundMusicUrl: null, reused: false };
       }
 
@@ -9078,7 +9078,7 @@ export const storyRouter = router({
 
       const creditsUsed = await deductCredits(ctx.prisma, ctx.user.id, STORY_BACKGROUND_MUSIC_FEATURE_KEY, input.projectId, 'Story background music', creditKeys.music.charge(STORY_BACKGROUND_MUSIC_FEATURE_KEY, input.idempotencyId));
       try {
-        const { audio, mimeType } = await generateLyriaMusic({ prompt });
+        const { audio, mimeType } = await generateMusic({ prompt });
         const ext = mimeType === 'audio/mp3' ? 'mp3' : 'mp3';
         const storageKey = `story-projects/${input.projectId}/music/background-${Date.now()}.${ext}`;
         const publicUrl = await uploadBufferToR2(audio, storageKey, mimeType);
@@ -9090,7 +9090,7 @@ export const storyRouter = router({
         await trackStoryAnalytics(ctx, {
           event: 'story_background_music_generated',
           projectId: input.projectId,
-          properties: { model: lyriaModelId() },
+          properties: { model: MUSIC_MODEL },
         });
         return { backgroundMusicUrl: publicUrl, reused: false };
       } catch (error) {
@@ -9099,13 +9099,12 @@ export const storyRouter = router({
       }
     }),
 
-  /** Background music / ambience generation for a MUSIC or AMBIENCE cue (Lyria). */
+  /** Background music / ambience generation for a MUSIC or AMBIENCE cue. */
   generateCueMusic: protectedProcedure
     .input(z.object({
       projectId: z.string(),
       cueId: z.string(),
       prompt: z.string().max(500).optional(),
-      modelId: z.string().max(80).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
       assertSequenceAllowed(ctx);
@@ -9114,7 +9113,7 @@ export const storyRouter = router({
         select: { genre: true, tone: true, theme: true },
       });
       if (!project) throw new TRPCError({ code: 'NOT_FOUND', message: 'Story project not found' });
-      if (!isLyriaMusicEnabled() || !geminiApiKey()) {
+      if (!isMusicAvailable()) {
         throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'Music generation is not enabled.' });
       }
       const cue = await ctx.prisma.audioCue.findFirst({
@@ -9144,7 +9143,7 @@ export const storyRouter = router({
       const creditsUsed = await deductCredits(ctx.prisma, ctx.user.id, STORY_AUDIO_GENERATION_FEATURE_KEY, cue.id, 'Music generation', creditKeys.music.charge(STORY_AUDIO_GENERATION_FEATURE_KEY, cue.id));
 
       try {
-        const { audio, mimeType } = await generateLyriaMusic({ prompt, modelId: input.modelId });
+        const { audio, mimeType } = await generateMusic({ prompt });
         const ext = mimeType.includes('wav') ? 'wav' : 'mp3';
         const storageKey = `story-projects/${input.projectId}/audio/${cue.id}-${Date.now()}.${ext}`;
         const publicUrl = await uploadBufferToR2(audio, storageKey, mimeType);
@@ -9170,7 +9169,7 @@ export const storyRouter = router({
         await trackStoryAnalytics(ctx, {
           event: 'audio_cue_updated',
           projectId: input.projectId,
-          properties: { cueId: cue.id, generation: 'music', model: lyriaModelId(), assetId: asset.id },
+          properties: { cueId: cue.id, generation: 'music', model: MUSIC_MODEL, assetId: asset.id },
         });
         return { cue: updatedCue, asset };
       } catch (error) {

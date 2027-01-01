@@ -43,8 +43,8 @@ const media = {
 };
 
 beforeEach(() => {
-  vi.stubEnv('LYRIA_MUSIC_ENABLED', 'true');
-  vi.stubEnv('GEMINI_API_KEY', 'test-key');
+  vi.stubEnv('MUSIC_GENERATION_ENABLED', 'true');
+  vi.stubEnv('FAL_KEY', 'test-key');
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -100,7 +100,7 @@ describe('longFilmExtras', () => {
     const unpriced = await productionPlanService.longFilmExtras(fakePrisma({ rates: {} }).prisma, INPUT);
     expect([unpriced.narration.credits, unpriced.music.credits]).toEqual([null, null]);
 
-    vi.stubEnv('LYRIA_MUSIC_ENABLED', 'false');
+    vi.stubEnv('MUSIC_GENERATION_ENABLED', 'false');
     expect((await productionPlanService.longFilmExtras(fakePrisma().prisma, INPUT)).music.credits).toBeNull();
     expect((await productionPlanService.longFilmExtras(fakePrisma({ plan: null }).prisma, INPUT)).planned).toBe(false);
   });

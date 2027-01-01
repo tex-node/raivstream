@@ -12,9 +12,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../../featureFlags', () => ({ isCreativeAudioEnabled: () => true }));
 vi.mock('../../../promptModeration', () => ({ moderatePrompt: vi.fn(async () => ({ allowed: true })), suggestSafeRewrite: async () => ({ rewritten: null }) }));
 vi.mock('../../../r2', () => ({ uploadBufferToR2: vi.fn(async () => 'https://cdn.test/music.mp3') }));
-vi.mock('../../../generators/lyriaMusic', () => ({
-  isLyriaMusicEnabled: () => true,
-  lyriaModelId: () => 'lyria-test',
+vi.mock('../../../generators/music', () => ({
+  isMusicAvailable: () => true,
+  MUSIC_MODEL: 'test-model',
   generateMusic: vi.fn(async () => ({ audio: Buffer.from('mp3'), mimeType: 'audio/mpeg' })),
 }));
 

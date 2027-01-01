@@ -304,7 +304,7 @@ async function main() {
       featureKey:     'story:audio_generation',
       creditsPerUnit: 100,
       unitLabel:      'track',
-      description:    'Creative 5.0 — AI music generation via Google Lyria (₦100/track)',
+      description:    'Creative 5.0 — AI music generation via Mureka 9 on fal.ai (₦100/track)',
     },
   ];
 

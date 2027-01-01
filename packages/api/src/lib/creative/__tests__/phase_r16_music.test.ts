@@ -7,7 +7,7 @@
  *   C. resolveFeatureCreditRate returns configured=true when rate is active.
  *
  * The generateStoryMusic procedure is gated behind r16Procedure (router-layer
- * test), the Lyria feature flag, and the credit rate. This file tests the
+ * test), the Mureka feature flag, and the credit rate. This file tests the
  * infrastructure layer so that the gate chain is verifiable independently.
  */
 

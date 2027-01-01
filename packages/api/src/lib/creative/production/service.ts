@@ -17,7 +17,7 @@ import { buildCreativePlan, type CreativeProductionPlanState, type CreativeSourc
 import { buildLongFilmPlan, type LongFilmPlan } from './longFilm';
 import { CREATIVE_NARRATION_FEATURE_KEY, STORY_AUDIO_GENERATION_FEATURE_KEY, deductCredits, refundCredits, resolveFeatureCreditRate } from '../../credits';
 import { creditKeys } from '../../credits/idempotencyKeys';
-import { generateMusic, geminiApiKey, isLyriaMusicEnabled } from '../../generators/lyriaMusic';
+import { generateMusic, isMusicAvailable } from '../../generators/music';
 import { applyNarrationUrls, scenesNeedingNarration, synthesizeSpeech } from '../audio/tts';
 import { uploadBufferToR2 } from '../../r2';
 import { buildPreview, type PreviewState } from './preview';
@@ -544,7 +544,7 @@ export class ProductionPlanService {
       }),
     ]);
     const paid = new Set(paidRows.map((row) => row.idempotencyKey));
-    const musicAvailable = musicRate.configured && isLyriaMusicEnabled() && Boolean(geminiApiKey());
+    const musicAvailable = musicRate.configured && isMusicAvailable();
 
     return {
       planned: true,
@@ -690,8 +690,8 @@ export class ProductionPlanService {
     if (!row) throw new CreativeError('PLAN_NOT_APPROVED', 'Plan the film before scoring it.');
     if (row.plan.scoreUrl) return { scoreUrl: row.plan.scoreUrl, chargedCredits: 0, skipped: true };
 
-    if (!isLyriaMusicEnabled() || !geminiApiKey()) {
-      throw new CreativeError('CREATIVE_DISABLED', 'Music generation is not enabled on this server (LYRIA_MUSIC_ENABLED + GEMINI_API_KEY).');
+    if (!isMusicAvailable()) {
+      throw new CreativeError('CREATIVE_DISABLED', 'Music generation is not enabled on this server (MUSIC_GENERATION_ENABLED + FAL_KEY).');
     }
 
     const rate = deps.rate ?? (await resolveFeatureCreditRate(prisma, STORY_AUDIO_GENERATION_FEATURE_KEY));
