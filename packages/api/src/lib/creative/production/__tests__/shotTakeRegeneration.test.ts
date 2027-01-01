@@ -48,6 +48,7 @@ function makePrisma() {
   let created = 0;
 
   const prisma = {
+    featureCreditRate: { findUnique: vi.fn(async () => ({ creditsPerUnit: 80, isActive: true })) },
     creativeProducedAsset: {
       findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
         const matched = rows

@@ -18,9 +18,15 @@ type CostModel = keyof typeof MODEL_FEATURE_KEY;
 /** `create` defaults `duration` to 5 when the client omits it. */
 export const PER_SECOND_DEFAULT_SECONDS = 5;
 
+/**
+ * The only resolution avatars are rendered at (`submitGenerationJob` sends this one). Billing and the
+ * pickers read it too, so nobody pays a higher tier than they receive.
+ */
+export const VEED_RENDER_RESOLUTION = '480p';
+
 export function perSecondModelResolution(model: CostModel | string): string | null {
   if (model === 'H3_MAX') return '768P';
-  if (model === 'VEED_FABRIC') return '720p';
+  if (model === 'VEED_FABRIC') return VEED_RENDER_RESOLUTION;
   return null;
 }
 
@@ -54,9 +60,26 @@ export function estimateModelCreditCost(input: {
   return input.rateMap[MODEL_FEATURE_KEY[input.model]] ?? null;
 }
 
+/** Credits for one second, or null when the model is charged a flat unit. Screens multiply it by the chosen length. */
+export function modelCreditsPerSecond(input: {
+  model: CostModel;
+  rateMap: Record<string, number>;
+  perSecondEnabled: boolean;
+}): number | null {
+  const resolution = perSecondModelResolution(input.model);
+  const key = input.perSecondEnabled && resolution ? perSecondFeatureKey(input.model, resolution) : null;
+  return key ? input.rateMap[key] ?? null : null;
+}
+
+/** An edited picture: the rate buys one reference, and fal bills every input picture, so more scale it. */
+export function referencePictureCredits(ratePerPicture: number, referenceCount: number): number {
+  const references = Math.min(4, Math.max(1, referenceCount));
+  return Math.ceil((ratePerPicture * (references + 1)) / 2);
+}
+
 /** Resolutions each per-second model can be billed at. */
 export const PER_SECOND_RESOLUTIONS: Record<string, readonly string[]> = {
-  VEED_FABRIC: ['480p', '720p', '1080p'],
+  VEED_FABRIC: [VEED_RENDER_RESOLUTION],
   H3_MAX: ['480P', '768P', '1080P'],
 };
 

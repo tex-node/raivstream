@@ -306,12 +306,32 @@ async function main() {
       unitLabel:      'track',
       description:    'Creative 5.0 — AI music generation via Google Lyria (₦100/track)',
     },
+    // The rates Story Playground looks up. Without these rows it refuses to make narration, music and films.
+    {
+      featureKey:     'story:speech_generation',
+      creditsPerUnit: 20,
+      unitLabel:      'line',
+      description:    'Story Playground — one spoken line (₦20/line)',
+    },
+    {
+      featureKey:     'story:background_music',
+      creditsPerUnit: 100,
+      unitLabel:      'track',
+      description:    'Story Playground — background music (₦100/track)',
+    },
+    {
+      featureKey:     'story:movie_render',
+      creditsPerUnit: 100,
+      unitLabel:      'render',
+      description:    'Story Playground — film render (₦100/render)',
+    },
   ];
 
+  // Only adds missing rates. Prices are edited in the admin page, and a reseed must not undo them.
   for (const rate of creditRates) {
     await prisma.featureCreditRate.upsert({
       where:  { featureKey: rate.featureKey },
-      update: rate,
+      update: {},
       create: rate,
     });
   }

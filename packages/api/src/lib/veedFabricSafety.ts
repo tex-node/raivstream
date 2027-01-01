@@ -20,6 +20,7 @@ import { TRPCError } from '@trpc/server';
 import { moderateImage } from './contentScanner';
 import { transcribeAudio } from './mediaProviders/fal/falWhisper';
 import { moderatePrompt } from './promptModeration';
+import { openPrivateMedia, privateKeyOf } from './privateMedia';
 
 export const VEED_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'heic', 'heif'] as const;
 export const VEED_AUDIO_EXTENSIONS = ['mp3', 'ogg', 'wav', 'm4a', 'aac'] as const;
@@ -105,8 +106,15 @@ function runCapture(
   });
 }
 
-/** ffprobe a remote URL. Returns null on timeout/failure (caller fails open). */
+/**
+ * ffprobe a remote URL. Returns null when the length cannot be read. The safety gate treats null as
+ * "unknown" and carries on; per-second billing cannot, so one retry covers a slow first read.
+ */
 export async function probeRemoteAudioSeconds(url: string): Promise<number | null> {
+  return (await probeOnce(url)) ?? probeOnce(url);
+}
+
+async function probeOnce(url: string): Promise<number | null> {
   const out = await runCapture(
     'ffprobe',
     ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', url],
@@ -193,6 +201,17 @@ export function __setVeedGateDepsForTests(deps: Partial<VeedGateDeps> | null): v
   gateDepsOverride = deps;
 }
 
+/**
+ * Length of an avatar recording, for the price shown before generating. Uses the same probe as the
+ * gate, so the quote and the charge read the same number.
+ */
+export async function measureVeedAudioSeconds(audioUrl: string): Promise<number | null> {
+  const ext = extensionOf(audioUrl);
+  if ((!/^https?:\/\//i.test(audioUrl) && !privateKeyOf(audioUrl)) || !ext || !(VEED_AUDIO_EXTENSIONS as readonly string[]).includes(ext)) return null;
+  const seconds = await (gateDepsOverride?.probe ?? defaultGateDeps.probe)(await openPrivateMedia(audioUrl));
+  return seconds !== null && Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
 export async function gateVeedFabricInputs(
   input: { consent?: boolean; seedImageUrl: string; audioUrl: string; userId: string },
   deps: Partial<VeedGateDeps> = {},
@@ -241,8 +260,13 @@ export async function gateVeedFabricInputs(
     throw error;
   }
 
+  // The checks below fetch the files, so they need links that open. They fail open when a file cannot
+  // be read: passing a private reference here would skip moderation without any error. The audit keeps
+  // hashing the references, which stay the same from one link to the next.
+  const [imageLink, audioLink] = await Promise.all([openPrivateMedia(input.seedImageUrl), openPrivateMedia(input.audioUrl)]);
+
   // 3. Image moderation. `unknown` (API down) passes: fail-open.
-  const verdict = await d.moderateImage({ url: input.seedImageUrl });
+  const verdict = await d.moderateImage({ url: imageLink });
   if (verdict.verdict === 'flagged') {
     auditRejection('image_flagged', `imageVerdict=flagged reason=${verdict.reason ?? 'n/a'}`);
     throw new TRPCError({
@@ -252,7 +276,7 @@ export async function gateVeedFabricInputs(
   }
 
   // 4. Audio duration. Null (probe failed) passes and is logged as unknown.
-  const audioSeconds = await d.probe(input.audioUrl);
+  const audioSeconds = await d.probe(audioLink);
   if (audioSeconds !== null && audioSeconds > VEED_MAX_AUDIO_SECONDS) {
     auditRejection('audio_too_long', `receivedSeconds: ${Math.round(audioSeconds)}`);
     throw new TRPCError({
@@ -271,7 +295,7 @@ export async function gateVeedFabricInputs(
   let transcriptEmpty: boolean | undefined;
 
   try {
-    const transcript = await d.transcribe(input.audioUrl, audioSeconds);
+    const transcript = await d.transcribe(audioLink, audioSeconds);
     const trimmed = (transcript ?? '').trim();
     transcriptEmpty = trimmed.length === 0;
     transcriptHash = createHash('sha256').update(transcript ?? '').digest('hex');

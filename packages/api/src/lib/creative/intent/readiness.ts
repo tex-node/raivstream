@@ -15,6 +15,7 @@
 
 import type { PrismaClient } from '@raivstream/database';
 import type { CreativeInterpretation, CreativeProjectType } from '../shared/types';
+import { MARKETING } from './interpreter';
 import { intentService } from './service';
 
 export type ReadinessContextType = 'PRODUCT' | 'BRAND' | 'LOGO' | 'PERSON' | 'SOURCE';
@@ -71,7 +72,8 @@ const OWNED_PERSON = /\b(my|our)\b[^.?!]{0,16}\b(face|likeness|selfie|resemblanc
 // entity here?" so it generalizes to any product/brand/business. Only used to
 // pick the creator-facing context TYPE (BRAND vs PRODUCT).
 const OWNERSHIP = /\b(my|our)\b/i;
-const COMMERCIAL_PURPOSE = /\b(promot(e|ion(al)?)|adverti[sz](e|ing|ement)?|ads?\b|campaign|commercial|market(ing)?|launch(ing)?|sell(ing)?|sale)\b/i;
+const COMMERCIAL_PURPOSE = /\b(promot(e|ion(al)?)|adverti[sz](e|ing|ement)?|ads?\b|campaign|commercial|launch(ing)?|sell(ing)?|sale)\b/i;
+const hasCommercialPurpose = (text: string) => COMMERCIAL_PURPOSE.test(text) || MARKETING.test(text);
 const BRAND_LIKE = /\b(brand|company|business|label|store|shop|restaurant|salon|clinic|agency|startup|firm|enterprise|studio)\b/i;
 
 const SOURCE_ASSET = /\b(turn|transform|convert|animate|restyle|upgrade|remix)\b[^.?!]{0,30}\b(this|my|our|the)\b[^.?!]{0,20}\b(image|photo|picture|video|clip|recording|footage|song|track|audio|design|logo|artwork)\b|\busing (this|my|our|the) (image|photo|video|clip|recording|footage)\b|\bfrom (this|my|our|the) (image|photo|video|clip)\b/i;
@@ -112,7 +114,7 @@ export function assessIntentReadiness(
   // is just as source-dependent as "Promote MY skin care product" — the absence
   // of "my/our" does not grant permission to silently invent the product.
   const owned = OWNERSHIP.test(text);
-  const isCommercial = interpretation.projectType === 'COMMERCIAL' || COMMERCIAL_PURPOSE.test(text);
+  const isCommercial = interpretation.projectType === 'COMMERCIAL' || hasCommercialPurpose(text);
   // Exclude transform intents — they are handled by the transform block below
   // and should never be captured by the commercial gate (transform contextType = SOURCE).
   if (isCommercial && !isTransform && !hasStudioProduct) {
@@ -128,7 +130,7 @@ export function assessIntentReadiness(
     // to decide real vs fictional. hasSubject is true when there is explicit ownership,
     // a brand-like noun, a named product category, or a promotion-purpose verb — all of
     // which indicate "something specific is being promoted" rather than pure concept work.
-    const hasSubject = owned || brandLike || COMMERCIAL_SUBJECT.test(text) || COMMERCIAL_PURPOSE.test(text);
+    const hasSubject = owned || brandLike || COMMERCIAL_SUBJECT.test(text) || hasCommercialPurpose(text);
     if (hasSubject && !hasAsset) {
       const contextType: ReadinessContextType = brandLike ? 'BRAND' : 'PRODUCT';
       const question = owned

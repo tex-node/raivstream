@@ -94,6 +94,9 @@ export interface CreativeProductionPlanState {
 // ─── Structure templates by project type ──────────────────────────────────────
 
 const SHOT_DURATIONS = [5, 6] as const;
+/** The clip lengths the video model accepts (`clampH3Duration`). */
+const CLIP_MIN_SECONDS = 4;
+const CLIP_MAX_SECONDS = 15;
 
 interface SceneTemplate {
   title: string;
@@ -247,13 +250,37 @@ function audioDirectionFor(shotIndex: number, audioLanguage: AudioLanguageSpec |
   return shotIndex === 0 ? 'atmosphere first' : 'layered in as the shot builds';
 }
 
-function buildShots(sceneIndex: number, scene: SceneTemplate, audioLanguage?: AudioLanguageSpec): PlanShot[] {
+/** Whole-second shares of `total`, as even as possible, longer ones first. */
+function splitSeconds(total: number, parts: number): number[] {
+  const base = Math.floor(total / parts);
+  return Array.from({ length: parts }, (_, index) => base + (index < total % parts ? 1 : 0));
+}
+
+/**
+ * Scene lengths for a requested running time. One scene is one clip, and a clip runs 4 to 15 seconds, so
+ * the film lands on the nearest length its scenes can make. Null when no length was asked for.
+ */
+export function sceneSecondsFor(requested: number | undefined, sceneCount: number): number[] | null {
+  if (!requested || !Number.isFinite(requested) || requested <= 0) return null;
+  const total = Math.min(CLIP_MAX_SECONDS * sceneCount, Math.max(CLIP_MIN_SECONDS * sceneCount, Math.round(requested)));
+  return splitSeconds(total, sceneCount);
+}
+
+function lengthNote(requested: number | undefined, planned: number, sceneCount: number): string | undefined {
+  if (!requested || Math.round(requested) === planned) return undefined;
+  return planned > requested
+    ? `You asked for ${requested}s. With ${sceneCount} scenes the shortest this film can be is ${planned}s.`
+    : `You asked for ${requested}s. With ${sceneCount} scenes the longest this film can be is ${planned}s. Use a long film for 2 minutes or more.`;
+}
+
+function buildShots(sceneIndex: number, scene: SceneTemplate, audioLanguage?: AudioLanguageSpec, sceneSeconds?: number): PlanShot[] {
+  const durations = sceneSeconds ? splitSeconds(sceneSeconds, scene.shotIdeas.length) : null;
   return scene.shotIdeas.map((idea, shotIndex) => ({
     shotId: `SCENE_${String(sceneIndex + 1).padStart(2, '0')}_SHOT_${String(shotIndex + 1).padStart(2, '0')}`,
     title: idea,
     description: idea,
     camera: shotIndex === 0 ? 'Slow push-in' : shotIndex === 1 ? 'Close-up' : 'Wide, steady',
-    durationSeconds: SHOT_DURATIONS[shotIndex % SHOT_DURATIONS.length],
+    durationSeconds: durations?.[shotIndex] ?? SHOT_DURATIONS[shotIndex % SHOT_DURATIONS.length],
     visualDirection: 'cinematic, consistent with the visual language',
     audioDirection: audioDirectionFor(shotIndex, audioLanguage),
   }));
@@ -285,9 +312,10 @@ export function buildCreativePlan(input: {
   }
 
   const audioLanguage = input.bible?.audioLanguage;
+  const sceneSeconds = sceneSecondsFor(input.brief?.durationSeconds, structure.scenes.length);
   const scenes: PlanScene[] = structure.scenes.map((template, index) => {
     const seedImageUrl = seedByIndex.get(index);
-    const shots = buildShots(index, template, audioLanguage).map((shot, shotIndex) => ({
+    const shots = buildShots(index, template, audioLanguage, sceneSeconds?.[index]).map((shot, shotIndex) => ({
       ...shot,
       // Seed only the primary shot (shotIndex 0) — the I2V anchor frame.
       ...(seedImageUrl && shotIndex === 0 ? { seedImageUrl } : {}),
@@ -334,9 +362,7 @@ export function buildCreativePlan(input: {
       'You direct the outcome — you never need to touch shots, models or providers.',
       input.context?.source === 'SERIES' ? 'This episode inherits your series canon — identity, world and visual language are already remembered.' : undefined,
       input.context?.source === 'STUDIO' ? `This campaign inherits your brand context${input.context.brandName ? ` (${input.context.brandName})` : ''} — no need to re-enter it.` : undefined,
-      input.brief?.durationSeconds && Math.abs(cursor - input.brief.durationSeconds) > 12
-        ? `Target runtime ${input.brief.durationSeconds}s; this plan previews ~${cursor}s. You can direct the pacing later.`
-        : undefined,
+      lengthNote(input.brief?.durationSeconds, cursor, scenes.length),
     ].filter((note): note is string => Boolean(note)),
     contextSnapshot: input.context,
     sourceReferences: input.sourceReferences,

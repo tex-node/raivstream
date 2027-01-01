@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useUser } from '@/lib/auth';
+import { FilmPrice } from './FilmPrice';
 import { trpc } from '@/lib/trpc';
 import { productionStartError } from './errorMessages';
 
@@ -147,6 +148,7 @@ export function ReviewPanel({ projectId }: { projectId: string }) {
                         {applyInstruction.isPending ? 'Applying…' : 'Apply change'}
                       </button>
                       {applyInstruction.error && <p className="mt-1 text-xs text-[#e35d5d]">{applyInstruction.error.message}</p>}
+                      {applied && <FilmPrice projectId={projectId} className="mt-2" />}
                       {applied && (
                         <button
                           type="button"

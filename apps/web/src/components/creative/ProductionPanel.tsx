@@ -4,6 +4,8 @@ import { useUser } from '@/lib/auth';
 import { trpc } from '@/lib/trpc';
 import { useCast } from './CastPanel';
 import { creatorError, productionStartError } from './errorMessages';
+import { FilmActions } from './FilmActions';
+import { FilmPrice } from './FilmPrice';
 
 type SceneStatus = {
   sceneId: string;
@@ -89,7 +91,7 @@ export function ProductionPanel({ projectId, status }: { projectId: string; stat
 
   // Assembly state: poll the creativeOutput list while in REVIEW so we can
   // reflect ASSEMBLING → FINAL_READY without a page refresh.
-  type OutputState = { id: string; status: string; assetUrl: string | null; format: string; createdAt: Date | string };
+  type OutputState = { id: string; versionId: string; status: string; assetUrl: string | null; format: string; createdAt: Date | string };
   const outputsQuery = trpc.creative.output.list.useQuery(
     { projectId },
     {
@@ -110,6 +112,7 @@ export function ProductionPanel({ projectId, status }: { projectId: string; stat
       <section className="rounded-2xl border border-dashed border-[rgba(79,139,214,0.4)] bg-[rgba(79,139,214,0.06)] p-5">
         <p className="text-[10px] font-black uppercase tracking-widest text-[var(--noc-blue)]">Production</p>
         <p className="mt-1 text-sm text-[var(--noc-t3)]">{castReady || !cast.data ? 'Everything is planned and approved. Ready to bring it to life.' : 'Approve a picture for everyone in the Cast section, then your film can start.'}</p>
+        <FilmPrice projectId={projectId} className="mt-3" />
         <button
           type="button"
           disabled={produce.isPending || !castReady}
@@ -179,12 +182,15 @@ export function ProductionPanel({ projectId, status }: { projectId: string; stat
               <>
                 <p className="mt-1 text-lg font-black">Your film is ready</p>
                 {latestOutput?.assetUrl && (
-                  <video
-                    controls
-                    src={latestOutput.assetUrl}
-                    className="mt-4 w-full rounded-xl border border-[rgba(233,233,237,0.08)]"
-                    style={{ aspectRatio: '9/16', maxHeight: '480px', objectFit: 'cover' }}
-                  />
+                  <>
+                    <video
+                      controls
+                      src={latestOutput.assetUrl}
+                      className="mt-4 w-full rounded-xl border border-[rgba(233,233,237,0.08)]"
+                      style={{ aspectRatio: '9/16', maxHeight: '480px', objectFit: 'cover' }}
+                    />
+                    <FilmActions projectId={projectId} outputId={latestOutput.id} versionId={latestOutput.versionId} assetUrl={latestOutput.assetUrl} />
+                  </>
                 )}
               </>
             ) : assembling ? (
@@ -208,6 +214,7 @@ export function ProductionPanel({ projectId, status }: { projectId: string; stat
                     ? `Assembly is waiting on ${failedScenes.length} scene${failedScenes.length === 1 ? '' : 's'} that need attention`
                     : 'Some scenes could not be generated'}
                 </p>
+                {failedScenes.length > 0 && <FilmPrice projectId={projectId} className="mt-3" />}
                 {failedScenes.length > 0 && (
                   <button
                     type="button"

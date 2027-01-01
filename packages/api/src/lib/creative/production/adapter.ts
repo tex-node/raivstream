@@ -66,7 +66,7 @@ export function adaptPlanToManifest(
       elevenlabs_narration: scene.narration ?? '',
       minimax_video_prompt: `${scene.description}. ${scene.shots[0]?.visualDirection ?? 'Cinematic'}. Consistent with the master style and negative prompts.`,
       camera_motion: scene.shots[0]?.camera ?? 'Steady cinematic',
-      duration_sec: Math.min(15, Math.max(5, scene.estimatedDurationSeconds)),
+      duration_sec: Math.min(15, Math.max(4, scene.estimatedDurationSeconds)),
       resolution: '1080P',
       first_frame_image_url: null,
       shots,

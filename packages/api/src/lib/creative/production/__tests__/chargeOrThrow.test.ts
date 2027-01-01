@@ -26,6 +26,7 @@ import { createNewTake } from '../newTake';
 
 function makePrisma() {
   return {
+    featureCreditRate: { findUnique: vi.fn(async () => ({ creditsPerUnit: 80, isActive: true })) },
     creativeProducedAsset: {
       findFirst: vi.fn(async () => null),
       create: vi.fn(async () => ({ id: 'take_1' })),

@@ -21,15 +21,20 @@ export default function AcademyAssignmentPage() {
   const utils = trpc.useUtils();
   const assignment = trpc.academy.getAssignment.useQuery({ assignmentId }, { enabled: Boolean(assignmentId) });
   const projects = trpc.academy.listStudentProjects.useQuery();
+  const videos = trpc.academy.listStudentVideos.useQuery();
   const submit = trpc.academy.submitAssignment.useMutation({ onSuccess: () => utils.academy.getAssignment.invalidate({ assignmentId }) });
   const updateAssignment = trpc.academy.updateAssignment.useMutation({ onSuccess: () => { setDueInput(''); utils.academy.getAssignment.invalidate({ assignmentId }); } });
   const [projectId, setProjectId] = useState('');
+  /** Null until the student chooses, so the video handed in before stays selected. */
+  const [videoRef, setVideoRef] = useState<string | null>(null);
   const [submissionText, setSubmissionText] = useState('');
   const [dueInput, setDueInput] = useState('');
 
   const data: any = assignment.data?.assignment;
   const mySubmission: any = assignment.data?.mySubmission;
   const selectedProjectId = projectId || mySubmission?.projectId || '';
+  const selectedVideoRef = videoRef ?? mySubmission?.submittedAssetId ?? '';
+  const selectedVideo = videos.data?.find((video) => video.ref === selectedVideoRef);
   const viewerRole: string = assignment.data?.viewerRole ?? 'STUDENT';
   const isStaff = viewerRole === 'INSTRUCTOR' || viewerRole === 'TEACHING_ASSISTANT';
   const dueDate = data?.dueAt ? new Date(data.dueAt) : null;
@@ -47,6 +52,11 @@ export default function AcademyAssignmentPage() {
   if (assignment.isLoading) return <AcademyShell title="Assignment"><EmptyState>Loading assignment...</EmptyState></AcademyShell>;
   if (assignment.error) return <AcademyShell title="Assignment unavailable"><EmptyState>{assignment.error.message}</EmptyState></AcademyShell>;
   if (!data) return null;
+
+  // Adverts, phone videos and avatars are not Story Workspace projects, so an assignment with no workspace stage can be
+  // handed in as a video, or as a link and notes.
+  const needsProject = Boolean(data.requiredWorkspaceStage);
+  const canSubmit = needsProject ? Boolean(selectedProjectId) : Boolean(selectedProjectId || selectedVideoRef || submissionText.trim());
 
   const rubric = Array.isArray(data.rubric) ? data.rubric : [];
 
@@ -73,17 +83,30 @@ export default function AcademyAssignmentPage() {
 
           <Card>
             <p className="text-sm font-black uppercase text-[#2fbf71]">Submit Work</p>
-            <h2 className="text-2xl font-black">Attach Story Workspace Project</h2>
+            <h2 className="text-2xl font-black">{needsProject ? 'Attach Story Workspace Project' : 'Add Your Video and Notes'}</h2>
             <div className="mt-4 grid gap-3">
               <select value={selectedProjectId} onChange={(event) => setProjectId(event.target.value)} className="rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-bold text-[var(--noc-t1)] outline-none focus:border-[var(--noc-blue)]">
-                <option value="">Choose a project</option>
+                <option value="">{needsProject ? 'Choose a project' : 'No Story Workspace project (optional)'}</option>
                 {(projects.data ?? []).map((project: any) => <option key={project.id} value={project.id}>{project.title}</option>)}
               </select>
-              <textarea value={submissionText} onChange={(event) => setSubmissionText(event.target.value)} placeholder="Add a creative statement, reflection, or notes for your instructor." className="min-h-32 rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-semibold text-[var(--noc-t1)] placeholder:text-[var(--noc-t6)] outline-none focus:border-[var(--noc-blue)]" />
+              <label className="grid gap-1 text-sm font-bold text-[var(--noc-t3)]">
+                Your video{needsProject ? ' (optional)' : ''}
+                <select value={selectedVideoRef} onChange={(event) => setVideoRef(event.target.value)} className="rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-bold text-[var(--noc-t1)] outline-none focus:border-[var(--noc-blue)]">
+                  <option value="">No video</option>
+                  {selectedVideoRef && !selectedVideo && <option value={selectedVideoRef}>The video you handed in before</option>}
+                  {(videos.data ?? []).map((video) => <option key={video.ref} value={video.ref}>{`${video.title} · ${video.madeIn} · ${dateLabel(video.createdAt)}`}</option>)}
+                </select>
+              </label>
+              {selectedVideo && <video key={selectedVideo.url} src={selectedVideo.url} poster={selectedVideo.thumbnailUrl ?? undefined} controls playsInline preload="metadata" className="max-h-96 w-full rounded-xl bg-black" />}
+              <p className="text-sm font-semibold text-[var(--noc-t4)]">
+                Your class teachers can watch the video you hand in, even if it is not public. To hand in a video from your phone, <Link href="/upload" className="underline">upload it first</Link> and untick Public to keep it out of the feed.
+              </p>
+              {videos.error && <p className="text-sm font-bold text-[var(--noc-magenta)]">Your videos could not be loaded. Refresh the page, or paste a link in the notes.</p>}
+              <textarea value={submissionText} onChange={(event) => setSubmissionText(event.target.value)} placeholder={needsProject ? 'Add a creative statement, reflection, or notes for your instructor.' : 'Add the notes the instructions ask for. If your video is not on Raivstream, paste a link to it here.'} className="min-h-32 rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-semibold text-[var(--noc-t1)] placeholder:text-[var(--noc-t6)] outline-none focus:border-[var(--noc-blue)]" />
               <div className="flex flex-wrap gap-3">
                 <button
-                  onClick={() => submit.mutate({ assignmentId, projectId: selectedProjectId || undefined, submissionText: submissionText || undefined })}
-                  disabled={submit.isPending || !selectedProjectId || closed}
+                  onClick={() => submit.mutate({ assignmentId, projectId: selectedProjectId || undefined, submittedAssetId: selectedVideoRef || null, submissionText: submissionText || undefined })}
+                  disabled={submit.isPending || !canSubmit || closed}
                   className="rounded-xl bg-[#2fbf71] px-4 py-3 font-black text-white disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2fbf71]/60"
                 >
                   Submit Work

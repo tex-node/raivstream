@@ -6,7 +6,7 @@
 
 import { S3Client, PutObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 
-function getClient() {
+export function getR2Client() {
   const rawEndpoint = process.env.R2_ENDPOINT!;
   // Tolerate a scheme-less endpoint (e.g. "<id>.r2.cloudflarestorage.com") —
   // the SDK requires an absolute URL and otherwise throws ERR_INVALID_URL.
@@ -56,7 +56,7 @@ export async function uploadBufferToR2(
   }
 
   try {
-    await getClient().send(
+    await getR2Client().send(
       new PutObjectCommand({
         Bucket:      bucket,
         Key:         key,
@@ -97,7 +97,7 @@ export async function mirrorUrlToR2(
 
   const buffer = Buffer.from(await res.arrayBuffer());
 
-  await getClient().send(
+  await getR2Client().send(
     new PutObjectCommand({
       Bucket:      bucket,
       Key:         key,
@@ -129,7 +129,7 @@ export async function removeFromR2(key: string): Promise<void> {
   const bucket = process.env.R2_BUCKET_NAME;
   if (!bucket) return;
   try {
-    await getClient().send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+    await getR2Client().send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
   } catch {
     /* best-effort */
   }
@@ -156,7 +156,7 @@ export async function listObjectsInR2(prefix: string): Promise<R2ObjectInfo[]> {
   let continuationToken: string | undefined;
   try {
     do {
-      const page = await getClient().send(
+      const page = await getR2Client().send(
         new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: continuationToken }),
       );
       for (const object of page.Contents ?? []) {

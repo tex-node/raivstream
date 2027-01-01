@@ -12,12 +12,14 @@
  *   - a scene is three shots of 5/6/5 s, i.e. ~16 s (`plan.ts` `SHOT_DURATIONS` and `buildShots`);
  *   - the assembler runs one ffmpeg pass and is capped at 10 minutes of wall clock (`output/render.ts`), so a chapter
  *     must stay far below the film's length — 90 s of footage per chapter leaves a wide margin;
- *   - a scene costs 280 credits (80 image + 200 video), measured on a real four-scene film.
+ *   - a scene is charged for its picture and for each second of its clip, from the live rates (`pricing.ts`).
  *
  * The ceiling is **30 minutes**, rendered in batches of chapters with each finished chapter persisted so a failure resumes;
  * is a build of its own. Refusing the length is more honest than producing a plan that cannot be assembled.
  */
 import { buildCreativePlan, type PlanScene, type PlanTimelineEntry, type CreativeProductionPlanState } from './plan';
+import type { PrismaClient } from '@raivstream/database';
+import { estimateProduction } from './pricing';
 import type { ProductionContext } from './contextAdapter';
 import type { CreativeBriefState, CreativeBibleState, CreativeProjectType } from '../shared/types';
 
@@ -27,7 +29,7 @@ export const LONG_FILM_MIN_SECONDS = 120;
 export const LONG_FILM_MAX_SECONDS = 1800;
 /** Seconds of footage per chapter — well inside the assembler's 10-minute wall clock, with room for retries. */
 export const CHAPTER_MAX_SECONDS = 90;
-/** Measured on a real four-scene film: 80 credits image + 200 credits video per scene. */
+/** Fallback for a plan built without live rates: 80 image + 200 flat video. `planLongFilm` prices from the rates. */
 export const CREDITS_PER_SCENE = 280;
 /** 1 credit = ₦1 (`apps/web/src/lib/paystack.ts`), so money and credits are the same number in naira. */
 export const NAIRA_PER_CREDIT = 1;
@@ -124,6 +126,8 @@ export function buildLongFilmPlan(input: {
   bible?: CreativeBibleState | null;
   context?: ProductionContext;
   version?: number;
+  /** The film's price from the live rates (`planLongFilm`). */
+  estimatedCredits?: number;
 }): LongFilmPlan {
   const targetSeconds = Math.round(input.targetSeconds);
   const empty = {
@@ -153,7 +157,8 @@ export function buildLongFilmPlan(input: {
 
   const base = buildCreativePlan({
     projectType: input.projectType,
-    brief: input.brief ?? null,
+    // The film's own target sets the scene count; a length in the brief would shrink every scene to match it.
+    brief: input.brief ? { ...input.brief, durationSeconds: undefined } : null,
     bible: input.bible ?? null,
     context: input.context,
     version: input.version,
@@ -179,7 +184,7 @@ export function buildLongFilmPlan(input: {
   });
 
   const chapters = groupIntoChapters(scenes);
-  const credits = longFilmCredits(scenes.length);
+  const credits = input.estimatedCredits ?? longFilmCredits(scenes.length);
   const plan: CreativeProductionPlanState = {
     ...base,
     structure: `${base.structure ?? 'Linear'} · chaptered`,
@@ -190,7 +195,7 @@ export function buildLongFilmPlan(input: {
     chapters,
     notes: [
       `Planned as ${chapters.length} chapter${chapters.length === 1 ? '' : 's'} of at most ${CHAPTER_MAX_SECONDS} s, so every assembly stays inside the renderer's wall clock and a failure costs one chapter, not the film.`,
-      `Estimated ${credits.toLocaleString()} credits (≈ ₦${credits.toLocaleString()}) at ${CREDITS_PER_SCENE} credits per scene; the run is capped at ${longFilmCreditCeiling(credits).toLocaleString()} credits.`,
+      `Estimated ${credits.toLocaleString()} credits (≈ ₦${credits.toLocaleString()}) at about ${Math.round(credits / scenes.length).toLocaleString()} credits per scene; the run is capped at ${longFilmCreditCeiling(credits).toLocaleString()} credits.`,
       base.notes[base.notes.length - 1] ?? '',
     ].filter(Boolean),
   };
@@ -207,4 +212,17 @@ export function buildLongFilmPlan(input: {
     creditCeiling: longFilmCreditCeiling(credits),
     notes: plan.notes,
   };
+}
+
+
+/** The same plan, priced from the live rates: what the price page shows and what the run is held to. */
+export async function planLongFilm(
+  prisma: PrismaClient,
+  owner: { userId: string; projectId: string },
+  input: Omit<Parameters<typeof buildLongFilmPlan>[0], 'estimatedCredits'>,
+): Promise<LongFilmPlan> {
+  const film = buildLongFilmPlan(input);
+  if (!film.plan) return film;
+  const { totalCredits } = await estimateProduction(prisma, owner, film.plan, input.bible);
+  return buildLongFilmPlan({ ...input, estimatedCredits: totalCredits });
 }

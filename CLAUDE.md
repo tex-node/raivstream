@@ -45,8 +45,13 @@ packages/api/src/lib/authService.ts   — registerUser, loginUser, refreshTokens
 packages/api/src/lib/promptModeration.ts — moderatePrompt() — Layer 1: regex blocklist, Layer 2: OpenAI omni-moderation-latest text
 packages/api/src/lib/contentScanner.ts   — scanAndUpdateVideo() — OpenAI omni-moderation-latest image scan, fire-and-forget
 packages/api/src/lib/r2.ts            — uploadBufferToR2(), mirrorUrlToR2() — server-side R2 uploads for AI generation output
+packages/api/src/lib/privateMedia.ts   - personal uploads (own photos, recordings, New film pictures): private bucket, stored as raiv-private:/// references; call openPrivateMedia() just before a provider or safety check fetches one
+packages/api/src/routers/savedAvatar.ts - "My avatar": saved private photos with consent record, plus delete-all for a person's own uploads; UI in components/media/MyAvatar.tsx and the mobile Avatar tab
+packages/api/src/lib/academyVideos.ts - finished videos a student can hand in (AcademySubmission.submittedAssetId = "source:id"), looked up as the student's own each time
 packages/api/src/lib/analytics.ts     - first-party event tracking for Story Playground funnel and feedback
 packages/api/src/lib/academyTemplates.ts - reusable Academy filmmaking course and rubric templates
+packages/api/src/lib/creative/production/pricing.ts - prices each New film picture and clip; shared by the charge, run ceiling and shown price
+packages/api/src/lib/creatorAcademyTemplate.ts - five-class Creator Course (stories, adverts, short stories, UGC, AI self); instructor guide in docs/academy/; tests check lesson claims against the UI
 packages/api/src/lib/generators/
   index.ts                            — submitGenerationJob(), pollJobStatus(), MODEL_META
   grokImagine.ts                      — xAI Grok Imagine (XAI_API_KEY) — image generation (model: grok-imagine-image)
@@ -93,6 +98,8 @@ apps/mobile/
   metro.config.js                     — monorepo Metro config: watchFolders + nodeModulesPaths + unstable_enablePackageExports
 
 apps/web/src/
+  components/media/PicturePicker.tsx    — upload, phone camera or link; used by Avatar and AI Studio (generation.requestPictureUpload)
+  components/creative/FilmActions.tsx   — Download + Publish to Feed on a finished New film
   app/page.tsx                        — TikTok-style feed visible to ALL users (signed-in and guests)
   app/layout.tsx                      — root layout (async server component — reads x-r16-mode header, injects R16Provider)
   app/upload/page.tsx                 — video upload flow
@@ -497,6 +504,7 @@ npx eas-cli update --branch production --platform ios --message "..."
 - `OPENAI_API_KEY` — sk-... — used for prompt moderation (text) + upload scanning (image). Free moderation endpoint, no per-call cost.
 
 **Storage (required for video upload):**
+- `R2_PRIVATE_BUCKET_NAME` - separate bucket with no public address, for personal photos and recordings; those uploads are refused without it (web and worker)
 - `R2_ENDPOINT` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_BUCKET_NAME` / `R2_PUBLIC_URL`
 
 **Payments:**

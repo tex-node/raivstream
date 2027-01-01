@@ -93,6 +93,17 @@ describe('idempotency', () => {
   });
 });
 
+describe('what the creator typed is kept', () => {
+  it('saves the description and the shape of the film', async () => {
+    const { prisma, base, created } = prismaStub();
+    (base.creativeOutput.findFirst as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      id: 'out_1', projectId: 'proj_1', versionId: 'ver_1', format: 'LANDSCAPE', status: 'READY', assetUrl: 'https://cdn/out.mp4', thumbnailUrl: null, durationSeconds: 10,
+    });
+    await outputService.publish(prisma, { ...input, description: 'Made with AI' });
+    expect(created[0]).toMatchObject({ description: 'Made with AI', aspectRatio: '16:9' });
+  });
+});
+
 describe('provenance is written at publish time', () => {
   it('writes project and version, and no single asset when the film spans several', async () => {
     const { prisma, created } = prismaStub();

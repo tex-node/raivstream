@@ -9,6 +9,7 @@
 
 import { submitGenerationJob, pollJobStatus, type SupportedModel } from '../../generators';
 import { mirrorUrlToR2, uploadBufferToR2 } from '../../r2';
+import { openPrivateMedia } from '../../privateMedia';
 import { extractLastFrameAsSeedImage } from '../../lastFrameExtract';
 import { moderatePrompt, moderationRejectMessage } from '../../promptModeration';
 import { CreativeError } from '../shared/errors';
@@ -113,7 +114,7 @@ export async function generateStill(spec: StillSpec, projectId: string, assetId:
     negativePrompt: spec.negativePrompt,
     aspectRatio: spec.aspectRatio as '9:16' | '16:9' | '1:1' | '4:3' | '3:4',
     ...(hasReferences ? { imageUrls: referenceImageUrls } : {}),
-    ...(!hasReferences && spec.sourceImageUrl ? { seedImageUrl: spec.sourceImageUrl } : {}),
+    ...(!hasReferences && spec.sourceImageUrl ? { seedImageUrl: await openPrivateMedia(spec.sourceImageUrl) } : {}),
   });
   const outputUrl = await waitForOutput(model, submitted.providerJobId, submitted.outputUrl);
   const r2Key = `creative/${projectId}/scenes/${spec.sceneId}/still-${assetId}.png`;
@@ -129,7 +130,7 @@ export async function generateVideo(spec: VideoSpec, projectId: string, assetId:
     prompt: spec.prompt,
     duration: spec.durationSeconds,
     aspectRatio: spec.aspectRatio as '9:16' | '16:9' | '1:1' | '4:3' | '3:4',
-    seedImageUrl,
+    seedImageUrl: await openPrivateMedia(seedImageUrl),
     resolution: spec.resolution,
   });
   const outputUrl = await waitForOutput('H3_MAX' as SupportedModel, submitted.providerJobId, submitted.outputUrl);

@@ -108,6 +108,13 @@ export default function GenerateScreen() {
 
   const currentModel = models?.find((m) => m.id === selectedModel);
   const isVideoModel = (currentModel?.maxDuration ?? 0) > 0;
+  const minSeconds = currentModel?.minDuration ?? 1;
+  const maxSeconds = currentModel?.maxDuration || 10;
+  const clipSeconds = Math.max(minSeconds, Math.min(maxSeconds, duration));
+  // `creditCost` assumes 5 seconds; models charged by the second follow the chosen length.
+  const price = currentModel?.creditsPerSecond != null
+    ? Math.ceil(currentModel.creditsPerSecond * clipSeconds)
+    : currentModel?.creditCost ?? null;
   const isGenerating =
     createJob.isPending ||
     (pollEnabled &&
@@ -125,7 +132,7 @@ export default function GenerateScreen() {
       prompt: prompt.trim(),
       negativePrompt: negativePrompt.trim() || undefined,
       aspectRatio,
-      duration: isVideoModel ? duration : undefined,
+      duration: isVideoModel ? clipSeconds : undefined,
     });
   };
 
@@ -142,7 +149,7 @@ export default function GenerateScreen() {
       <View style={styles.balanceChip}>
         <Text style={styles.balanceText}>
           Balance: {balance.toLocaleString()} credits
-          {currentModel?.creditCost != null ? `  ·  This generation: ${currentModel.creditCost}` : ''}
+          {price != null ? `  ·  This generation: ${price}` : ''}
         </Text>
       </View>
 
@@ -208,10 +215,10 @@ export default function GenerateScreen() {
       {/* Duration slider — video models only */}
       {isVideoModel && (
         <>
-          <Text style={styles.sectionLabel}>Duration — {duration}s</Text>
+          <Text style={styles.sectionLabel}>Duration — {clipSeconds}s</Text>
           <View style={styles.durationRow}>
             <TouchableOpacity
-              onPress={() => setDuration(Math.max(1, duration - 1))}
+              onPress={() => setDuration(Math.max(minSeconds, clipSeconds - 1))}
               style={styles.durationBtn}
             >
               <Text style={styles.durationBtnText}>−</Text>
@@ -220,12 +227,12 @@ export default function GenerateScreen() {
               <View
                 style={[
                   styles.durationFill,
-                  { width: `${((duration - 1) / ((currentModel?.maxDuration ?? 10) - 1)) * 100}%` },
+                  { width: `${((clipSeconds - minSeconds) / Math.max(1, maxSeconds - minSeconds)) * 100}%` },
                 ]}
               />
             </View>
             <TouchableOpacity
-              onPress={() => setDuration(Math.min(currentModel?.maxDuration ?? 10, duration + 1))}
+              onPress={() => setDuration(Math.min(maxSeconds, clipSeconds + 1))}
               style={styles.durationBtn}
             >
               <Text style={styles.durationBtnText}>+</Text>
@@ -270,7 +277,7 @@ export default function GenerateScreen() {
           <ActivityIndicator color="#fff" />
         ) : (
           <Text style={styles.generateBtnText}>
-            ✨ Generate{currentModel?.creditCost != null ? ` · ${currentModel.creditCost} credits` : ''}
+            ✨ Generate{price != null ? ` · ${price} credits` : ''}
           </Text>
         )}
       </TouchableOpacity>

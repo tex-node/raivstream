@@ -91,8 +91,17 @@ export default function AcademyHomePage() {
           <Card>
             <p className="text-sm font-black uppercase text-[var(--noc-purple)]">Instructor</p>
             <h2 className="text-2xl font-black">Run a Course</h2>
-            <p className="mt-2 text-sm font-semibold text-[var(--noc-t4)]">Duplicate the one-month AI Storytelling and Virtual Filmmaking template, then create a class.</p>
-            <button onClick={() => createTemplate.mutate()} disabled={createTemplate.isPending} className="mt-4 w-full rounded-xl bg-[var(--noc-blue)] px-4 py-3 font-black text-white disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60">Create Course Template</button>
+            <p className="mt-2 text-sm font-semibold text-[var(--noc-t4)]">Create a course from a template, then open Classes to start a class with it.</p>
+            <div className="mt-4 grid gap-2">
+              <button onClick={() => createTemplate.mutate({ template: 'creator' })} disabled={createTemplate.isPending} className="w-full rounded-xl bg-[var(--noc-blue)] px-4 py-3 font-black text-white disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60">Create the Creator Course (5 classes)</button>
+              <button onClick={() => createTemplate.mutate({ template: 'filmmaking' })} disabled={createTemplate.isPending} className="w-full rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-black text-[var(--noc-t1)] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60">Create the Filmmaking Course (4 weeks)</button>
+            </div>
+            {createTemplate.data && !createTemplate.isPending && (
+              <p role="status" className="mt-3 text-sm font-bold text-[var(--noc-t2)]">
+                Course created. <Link href="/academy/classes" className="text-[var(--noc-blue)] underline">Start a class with it</Link>
+              </p>
+            )}
+            {createTemplate.error && <p role="alert" className="mt-3 text-sm font-bold text-[var(--noc-magenta)]">{createTemplate.error.message}</p>}
           </Card>
 
           <Card>

@@ -23,6 +23,7 @@ export function PublishModal({
   pending,
   error,
   published,
+  note,
   onClose,
   onSubmit,
 }: {
@@ -31,6 +32,8 @@ export function PublishModal({
   pending: boolean;
   error?: string | null;
   published?: boolean;
+  /** Anything else pressing Publish does. */
+  note?: string;
   onClose: () => void;
   onSubmit: (values: PublishValues) => void;
 }) {
@@ -101,6 +104,7 @@ export function PublishModal({
 
             <p className="mt-3 text-[10px] text-[var(--noc-t6)]">
               Published videos go to moderation first. They appear in the feed once approved.
+              {note && ` ${note}`}
             </p>
 
             <button
