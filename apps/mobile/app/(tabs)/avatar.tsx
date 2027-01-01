@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Image,
   View,
   Text,
   TextInput,
@@ -12,6 +13,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
 import { Video, ResizeMode } from 'expo-av';
 import { useAuthStore } from '@/lib/auth';
 import { trpc } from '@/lib/trpc';
@@ -34,6 +36,7 @@ const { width: W } = Dimensions.get('window');
 const MODEL = 'VEED_FABRIC';
 const POLL_INTERVAL_MS = 3000;
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
+const MAX_PICTURE_BYTES = 10 * 1024 * 1024;
 
 type Resolution = '480p' | '720p' | '1080p';
 
@@ -55,12 +58,16 @@ export default function AvatarScreen() {
   const isSignedIn = useAuthStore((s) => s.isSignedIn);
 
   const [imageUrl, setImageUrl] = useState('');
+  // An uploaded picture is private and has no address to show, so the preview is the copy on the phone.
+  const [localPicture, setLocalPicture] = useState<{ ref: string; uri: string } | null>(null);
+  const [pictureUploading, setPictureUploading] = useState(false);
+  const [showLink, setShowLink] = useState(false);
   const [audioUrl, setAudioUrl] = useState('');
   const [audioName, setAudioName] = useState<string | null>(null);
   const [audioMime, setAudioMime] = useState('audio/mpeg');
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [resolution, setResolution] = useState<Resolution>('720p');
+  const [resolution, setResolution] = useState<Resolution>('480p');
   const [consent, setConsent] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [pollEnabled, setPollEnabled] = useState(false);
@@ -72,16 +79,23 @@ export default function AvatarScreen() {
     | undefined;
 
   const costByResolution = fabric?.creditCostByResolution;
-  const creditCost = costByResolution?.[resolution] ?? fabric?.creditCost ?? null;
+  // An avatar is charged for the length of its recording, which the server measures.
+  const quote = trpc.generation.avatarQuote.useQuery(
+    { audioUrl },
+    { enabled: Boolean(isSignedIn && audioUrl) && !uploading, retry: false, staleTime: 5 * 60_000 },
+  );
+  const quotedCredits = quote.data?.creditsByResolution?.[resolution];
+  const creditCost = quote.data ? quotedCredits ?? fabric?.creditCost ?? null : null;
 
   // Only offer tiers the API has priced - a seeded rate enables the pill without
   // an app update (same rule as the web picker).
   const resolutions = useMemo<Resolution[]>(() => {
     const priced = Object.keys(costByResolution ?? {});
-    return (priced.length > 0 ? priced : ['480p', '720p']) as Resolution[];
+    return (priced.length > 0 ? priced : ['480p']) as Resolution[];
   }, [costByResolution]);
 
   const requestUpload = trpc.generation.requestAudioUpload.useMutation();
+  const requestPicture = trpc.generation.requestPictureUpload.useMutation();
 
   const createJob = trpc.generation.create.useMutation({
     onSuccess: (job) => {
@@ -100,7 +114,7 @@ export default function AvatarScreen() {
   const isGenerating = createJob.isPending
     || (pollEnabled && jobStatus?.status !== 'COMPLETED' && jobStatus?.status !== 'FAILED');
   const outputUrl = jobStatus?.status === 'COMPLETED' ? jobStatus.outputUrl ?? null : null;
-  const canSubmit = Boolean(imageUrl.trim() && audioUrl && consent && !uploading) && !isGenerating;
+  const canSubmit = Boolean(imageUrl.trim() && audioUrl && consent && !uploading && !pictureUploading && quote.data) && !isGenerating;
 
   const pickAndUpload = async () => {
     setError(null);
@@ -127,7 +141,7 @@ export default function AvatarScreen() {
       setAudioName(asset.name ?? `audio.${ext}`);
       setAudioMime(contentType);
 
-      const { uploadUrl, publicUrl } = await requestUpload.mutateAsync({
+      const { uploadUrl, ref } = await requestUpload.mutateAsync({
         filename: asset.name ?? `audio.${ext}`,
         contentType,
         fileSizeBytes: size,
@@ -149,14 +163,49 @@ export default function AvatarScreen() {
         xhr.send({ uri: asset.uri, type: contentType, name: asset.name ?? `audio.${ext}` } as unknown as Blob);
       });
 
-      if (!publicUrl) throw new Error('R2 public URL is not configured.');
-      setAudioUrl(publicUrl);
+      setAudioUrl(ref);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed');
       setAudioUrl('');
       setAudioName(null);
     } finally {
       setUploading(false);
+    }
+  };
+
+  const pickPicture = async (source: 'camera' | 'library') => {
+    setError(null);
+    const permission = source === 'camera'
+      ? await ImagePicker.requestCameraPermissionsAsync()
+      : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      setError(source === 'camera' ? 'Allow camera access in your phone settings to take a photo.' : 'Allow photo access in your phone settings to choose a picture.');
+      return;
+    }
+    // Cropping makes the picker save a JPEG on both platforms, so HEIC photos are converted.
+    const options = { mediaTypes: ImagePicker.MediaTypeOptions.Images, allowsEditing: true, quality: 0.9 };
+
+    setPictureUploading(true);
+    try {
+      const picked = source === 'camera'
+        ? await ImagePicker.launchCameraAsync({ ...options, cameraType: ImagePicker.CameraType.front })
+        : await ImagePicker.launchImageLibraryAsync(options);
+      const asset = picked.canceled ? null : picked.assets[0];
+      if (!asset) return;
+
+      const ext = extensionOf(asset.uri);
+      const contentType = ext === 'png' ? 'image/png' as const : ext === 'webp' ? 'image/webp' as const : 'image/jpeg' as const;
+      const blob = await (await fetch(asset.uri)).blob();
+      if (blob.size > MAX_PICTURE_BYTES) throw new Error('The picture must be under 10 MB.');
+      const { uploadUrl, ref } = await requestPicture.mutateAsync({ contentType, fileSizeBytes: blob.size });
+      const put = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': contentType }, body: blob });
+      if (!put.ok) throw new Error(`Upload failed (${put.status}). Please try again.`);
+      setLocalPicture({ ref, uri: asset.uri });
+      setImageUrl(ref);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Upload failed. Please try again.');
+    } finally {
+      setPictureUploading(false);
     }
   };
 
@@ -170,6 +219,7 @@ export default function AvatarScreen() {
       audioUrl,
       resolution,
       consent: true,
+      acceptedCredits: quotedCredits,
     });
   };
 
@@ -193,17 +243,32 @@ export default function AvatarScreen() {
         Bring your presenter to life. Add an image and an audio track to generate a lip-synced video.
       </Text>
 
-      <Text style={styles.label}>Presenter Image URL</Text>
-      <TextInput
-        value={imageUrl}
-        onChangeText={setImageUrl}
-        placeholder="https://example.com/presenter.jpg"
-        placeholderTextColor="rgba(255,255,255,0.35)"
-        autoCapitalize="none"
-        autoCorrect={false}
-        style={styles.input}
-      />
-      <Text style={styles.hint}>Must be a publicly accessible JPG or PNG.</Text>
+      <Text style={styles.label}>Presenter Picture</Text>
+      {imageUrl ? (
+        <Image source={{ uri: localPicture?.ref === imageUrl ? localPicture.uri : imageUrl }} style={styles.picture} resizeMode="contain" accessibilityLabel="The picture you chose" />
+      ) : null}
+      <View style={styles.pillRow}>
+        <TouchableOpacity style={[styles.secondaryButton, styles.pictureButton]} onPress={() => pickPicture('camera')} disabled={pictureUploading}>
+          <Text style={styles.secondaryButtonText}>{pictureUploading ? 'Uploading…' : 'Take a Photo'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.secondaryButton, styles.pictureButton]} onPress={() => pickPicture('library')} disabled={pictureUploading}>
+          <Text style={styles.secondaryButtonText}>{imageUrl ? 'Change Picture' : 'Choose a Picture'}</Text>
+        </TouchableOpacity>
+      </View>
+      <TouchableOpacity onPress={() => setShowLink(!showLink)}>
+        <Text style={styles.hint}>{showLink ? 'Hide the link box' : 'Or paste a link to a picture'}</Text>
+      </TouchableOpacity>
+      {showLink && (
+        <TextInput
+          value={localPicture?.ref === imageUrl ? '' : imageUrl}
+          onChangeText={setImageUrl}
+          placeholder="https://example.com/presenter.jpg"
+          placeholderTextColor="rgba(255,255,255,0.35)"
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={styles.input}
+        />
+      )}
 
       <Text style={styles.label}>Audio Track</Text>
       <TouchableOpacity style={styles.secondaryButton} onPress={pickAndUpload} disabled={uploading}>
@@ -211,7 +276,7 @@ export default function AvatarScreen() {
           {uploading ? `Uploading… ${progress}%` : audioName ? `✓ ${audioName}` : 'Select Audio File'}
         </Text>
       </TouchableOpacity>
-      <Text style={styles.hint}>MP3, WAV, or M4A (max 10 MB, 60s).</Text>
+      <Text style={styles.hint}>MP3, WAV, or M4A (max 10 MB, 60s). Your picture and recording are kept private.</Text>
       {uploading && (
         <View style={styles.progressTrack}>
           <View style={[styles.progressFill, { width: `${Math.max(4, progress)}%` }]} />
@@ -230,7 +295,7 @@ export default function AvatarScreen() {
               style={[styles.pill, selected && styles.pillSelected]}
             >
               <Text style={[styles.pillText, selected && styles.pillTextSelected]}>{value}</Text>
-              {price != null && <Text style={styles.pillPrice}>{price} cr</Text>}
+              {price != null && <Text style={styles.pillPrice}>{Math.round(price / 5)} cr a second</Text>}
             </TouchableOpacity>
           );
         })}
@@ -243,9 +308,9 @@ export default function AvatarScreen() {
         <Text style={styles.consentText}>I confirm I have the rights to use this media.</Text>
       </TouchableOpacity>
 
-      {error && (
+      {(error ?? quote.error) && (
         <View style={styles.errorBox}>
-          <Text style={styles.errorText}>{error}</Text>
+          <Text style={styles.errorText}>{error ?? quote.error?.message}</Text>
         </View>
       )}
 
@@ -257,7 +322,9 @@ export default function AvatarScreen() {
         <Text style={styles.primaryButtonText}>
           {isGenerating
             ? 'Generating…'
-            : `Generate Avatar${creditCost != null ? ` — ${creditCost} credits` : ''}`}
+            : quote.isFetching
+              ? 'Measuring your recording…'
+              : `Generate Avatar${creditCost != null ? ` — ${creditCost} credits` : ''}`}
         </Text>
       </TouchableOpacity>
 
@@ -313,6 +380,8 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontSize: 14,
   },
+  picture: { width: '100%', height: 200, marginBottom: 10 },
+  pictureButton: { flex: 1 },
   hint: { color: 'rgba(255,255,255,0.35)', fontSize: 11, marginTop: 6 },
   secondaryButton: {
     backgroundColor: '#15151f',

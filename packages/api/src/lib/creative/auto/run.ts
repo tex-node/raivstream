@@ -28,6 +28,7 @@ import { autoResolveIntent, type AutoResolveResult } from './resolve';
  * Per-shot production would add two more stills per scene (three shots vs one composite), which is
  * why auto mode stays on composites and leaves shot-level work to a deliberate request.
  */
+/** Used only when the plan's own price cannot be read; otherwise the ceiling is that price plus a margin. */
 export const AUTO_DEFAULT_CEILING = 1680;
 
 export interface AutoProductionDeps {
@@ -38,7 +39,7 @@ export interface AutoProductionDeps {
     interpretation: CreativeInterpretation;
     decisions: AutoResolveResult['decisions'];
   }) => Promise<{ projectId: string }>;
-  buildPlan: (input: { projectId: string; userId: string }) => Promise<{ sceneCount: number }>;
+  buildPlan: (input: { projectId: string; userId: string }) => Promise<{ sceneCount: number; creditCeiling?: number }>;
   runProduction: (input: { projectId: string; creditCeiling: number }) => Promise<{
     generated: number;
     failed: number;
@@ -96,7 +97,7 @@ export async function runAutoProduction(
 
   // The ceiling is ALWAYS explicit on the auto path. A null ceiling here would be the
   // unbounded-spend state the cap exists to prevent.
-  const ceiling = input.creditCeiling ?? AUTO_DEFAULT_CEILING;
+  const ceiling = input.creditCeiling ?? plan.creditCeiling ?? AUTO_DEFAULT_CEILING;
   const run = await deps.runProduction({ projectId, creditCeiling: ceiling });
 
   return {
@@ -134,7 +135,11 @@ export function autoProductionDeps(prisma: PrismaClient): AutoProductionDeps {
         scenes?: unknown[];
       };
       const scenes = result.plan?.scenes ?? result.scenes ?? [];
-      return { sceneCount: Array.isArray(scenes) ? scenes.length : 0 };
+      const estimate = await productionPlanService.estimate(prisma, input).catch(() => null);
+      return {
+        sceneCount: Array.isArray(scenes) ? scenes.length : 0,
+        ...(estimate ? { creditCeiling: estimate.creditCeiling } : {}),
+      };
     },
     runProduction: async (input) => {
       const { runCreativeProduction } = await import('../production/runner');

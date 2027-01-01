@@ -14,7 +14,9 @@ import { isCreativePreviewEnabled, isCreativeProductionEnabled } from '../featur
 import { CreativeError } from '../shared/errors';
 import type { CreativeBibleState, CreativeProjectType } from '../shared/types';
 import { buildCreativePlan, type CreativeProductionPlanState, type CreativeSourceReference } from './plan';
-import { buildLongFilmPlan, type LongFilmPlan } from './longFilm';
+import { planLongFilm, type LongFilmPlan } from './longFilm';
+import { estimateProduction, type ProductionEstimate } from './pricing';
+import { resumeKey } from './resumeIndex';
 import { CREATIVE_NARRATION_FEATURE_KEY, STORY_AUDIO_GENERATION_FEATURE_KEY, deductCredits, refundCredits, resolveFeatureCreditRate } from '../../credits';
 import { creditKeys } from '../../credits/idempotencyKeys';
 import { generateMusic, geminiApiKey, isLyriaMusicEnabled } from '../../generators/lyriaMusic';
@@ -414,8 +416,12 @@ export class ProductionPlanService {
     // No fallback: with no worker running the row stays stage 'queued' and health reports missing-worker - the honest failure the
     // restart test exercises. A fallback here would run the batch in the web tier again, which is the thing the worker removes.
     if (!runId) throw new CreativeError('RUN_CREATE_FAILED', 'The run could not be recorded, so it was not queued.');
-    // The ceiling is per plan (10.1): a long film's plan carries its own cap; everything else keeps the historic 1,000.
-    await prisma.creativeProductionRun.update({ where: { id: runId }, data: { creditCeiling: input.creditCeiling ?? 1000, stage: 'queued' } });
+    // The ceiling is the plan's own price plus a margin, so a run cannot stop part-way through a film the creator agreed to.
+    // If the price cannot be read the old 1,000 cap stands; the charge itself fails closed on a missing rate.
+    const creditCeiling = input.creditCeiling
+      ?? (await estimateProduction(prisma, plan, project.bible as unknown as CreativeBibleState | null).catch(() => null))?.creditCeiling
+      ?? 1000;
+    await prisma.creativeProductionRun.update({ where: { id: runId }, data: { creditCeiling, stage: 'queued' } });
 
     if (deps.enqueue) {
       await deps.enqueue({ projectId: project.id, runId });
@@ -434,6 +440,25 @@ export class ProductionPlanService {
     }
 
     return { started: true, runId };
+  }
+
+  /** The film's price before anything is made, from the same function that charges for it. */
+  async estimate(prisma: PrismaClient, input: { projectId: string; userId: string }): Promise<ProductionEstimate> {
+    const project = await prisma.creativeProject.findFirst({
+      where: { id: input.projectId, userId: input.userId },
+      include: { productionPlan: true, bible: true },
+    });
+    if (!project?.productionPlan) throw new CreativeError('PROJECT_NOT_FOUND', 'This project has no production plan yet.');
+    const ready = await prisma.creativeProducedAsset.findMany({
+      where: { projectId: project.id, status: 'READY' as never },
+      select: { sceneId: true, shotId: true, kind: true },
+    });
+    return estimateProduction(
+      prisma,
+      project.productionPlan.plan as unknown as CreativeProductionPlanState,
+      project.bible as unknown as CreativeBibleState | null,
+      new Set(ready.map((asset) => resumeKey(asset))),
+    );
   }
 
   /**
@@ -473,7 +498,7 @@ export class ProductionPlanService {
     };
     const bible = project.bible as unknown as CreativeBibleState | null;
 
-    const film = buildLongFilmPlan({
+    const film = await planLongFilm(prisma, {
       projectType: project.projectType,
       targetSeconds: input.targetSeconds,
       brief,

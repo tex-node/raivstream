@@ -12,9 +12,10 @@ vi.mock('../generationAdapter', () => ({
   generateStill: vi.fn(async () => ({ assetUrl: 'https://cdn.example/take2.png' })),
 }));
 vi.mock('../../../credits', () => ({
-  MODEL_FEATURE_KEY: { FLUX2: 'generate:flux2', H3_MAX: 'generate:h3_max' },
+  MODEL_FEATURE_KEY: { FLUX2: 'generate:flux2', FLUX2_EDIT: 'generate:flux2_edit', H3_MAX: 'generate:h3_max' },
   deductCredits: vi.fn(async () => 80),
   chargeOrThrow: vi.fn(async () => 80),
+  resolveFeatureCreditRate: vi.fn(async () => ({ configured: true, cost: 80, errorCode: null })),
 }));
 vi.mock('../identityBlock', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../identityBlock')>();
@@ -86,6 +87,9 @@ describe('a new take is a new row', () => {
     expect(result.creditsCharged).toBe(80);
     const call = (chargeOrThrow as unknown as { mock: { calls: unknown[][] } }).mock.calls[0];
     expect(String(call[3])).toContain('creative-take-take_2-a1');
+    // One reference photo resolved, so it is charged as a photo picture.
+    expect(call[2]).toBe('generate:flux2_edit');
+    expect(call[6]).toEqual({ amountCredits: 80 });
   });
 
   it('renders with the framing phrase and the references resolved for this take', async () => {

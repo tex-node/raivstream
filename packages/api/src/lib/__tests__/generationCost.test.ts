@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { estimateModelCreditCost, estimatePerSecondCosts, PER_SECOND_DEFAULT_SECONDS } from '../generationCost';
+import { estimateModelCreditCost, estimatePerSecondCosts, modelCreditsPerSecond, PER_SECOND_DEFAULT_SECONDS } from '../generationCost';
 
 /**
  * D-002 - the UI advertised `creditCost` from the FLAT key (300 for Fabric) while
@@ -20,7 +20,8 @@ const RATES: Record<string, number> = {
 describe('estimateModelCreditCost', () => {
   it('uses the per-second key for VEED_FABRIC when the flag is on', () => {
     const cost = estimateModelCreditCost({ model: 'VEED_FABRIC', rateMap: RATES, perSecondEnabled: true });
-    expect(cost).toBe(420 * PER_SECOND_DEFAULT_SECONDS); // 2100
+    // 480p is what every avatar is rendered at, so it is what every avatar is priced at.
+    expect(cost).toBe(225 * PER_SECOND_DEFAULT_SECONDS); // 1125
   });
 
   it('falls back to the flat key when the flag is off', () => {
@@ -42,7 +43,7 @@ describe('estimateModelCreditCost', () => {
     const cost = estimateModelCreditCost({
       model: 'VEED_FABRIC', rateMap: RATES, perSecondEnabled: true, seconds: 10,
     });
-    expect(cost).toBe(4_200);
+    expect(cost).toBe(2_250);
   });
 
   it('returns null when no rate is configured', () => {
@@ -51,11 +52,9 @@ describe('estimateModelCreditCost', () => {
 });
 
 describe('estimatePerSecondCosts', () => {
-  it('returns every resolution price for VEED_FABRIC', () => {
+  it('offers VEED_FABRIC only at the resolution it is rendered at', () => {
     const costs = estimatePerSecondCosts({ model: 'VEED_FABRIC', rateMap: RATES });
-    expect(costs).toEqual({ '480p': 225 * 5, '720p': 420 * 5 });
-    expect(costs?.['480p']).toBe(1125);
-    expect(costs?.['720p']).toBe(2100);
+    expect(costs).toEqual({ '480p': 1125 });
   });
 
   it('returns null for flat-rate models', () => {
@@ -65,5 +64,16 @@ describe('estimatePerSecondCosts', () => {
   it('omits resolutions with no configured rate', () => {
     const costs = estimatePerSecondCosts({ model: 'H3_MAX', rateMap: { 'generate:h3_max_768p': 128 } });
     expect(costs).toEqual({ '768P': 640 });
+  });
+});
+
+describe('modelCreditsPerSecond', () => {
+  it('gives the rate the longer clip will be charged at', () => {
+    expect(modelCreditsPerSecond({ model: 'H3_MAX', rateMap: RATES, perSecondEnabled: true })).toBe(128);
+  });
+
+  it('is null for flat models and while per-second pricing is off', () => {
+    expect(modelCreditsPerSecond({ model: 'FLUX2', rateMap: RATES, perSecondEnabled: true })).toBeNull();
+    expect(modelCreditsPerSecond({ model: 'H3_MAX', rateMap: RATES, perSecondEnabled: false })).toBeNull();
   });
 });

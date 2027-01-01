@@ -20,6 +20,7 @@ const OPTIONAL_VARS: { name: string; description: string }[] = [
   { name: 'R2_ACCESS_KEY_ID',    description: 'Cloudflare R2 access key' },
   { name: 'R2_SECRET_ACCESS_KEY',description: 'Cloudflare R2 secret key' },
   { name: 'R2_BUCKET_NAME',      description: 'Cloudflare R2 bucket name' },
+  { name: 'R2_PRIVATE_BUCKET_NAME', description: 'Private R2 bucket for personal photos and recordings (uploads are refused without it)' },
   { name: 'R2_PUBLIC_URL',       description: 'Cloudflare R2 public CDN base URL' },
 ];
 

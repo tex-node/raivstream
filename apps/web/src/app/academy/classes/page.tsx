@@ -21,10 +21,14 @@ export default function AcademyClassesPage() {
     <AcademyShell title="Classes" subtitle="Create cohorts, share invite codes, and manage students.">
       <div className="grid gap-5 lg:grid-cols-[.85fr_1.15fr]">
         <Card>
-          <p className="text-sm font-black uppercase text-[var(--noc-blue)]">Course Template</p>
-          <h2 className="text-2xl font-black">AI Storytelling and Virtual Filmmaking</h2>
+          <p className="text-sm font-black uppercase text-[var(--noc-blue)]">Course Templates</p>
+          <h2 className="text-2xl font-black">Creator Course</h2>
+          <p className="mt-2 text-sm font-semibold text-[var(--noc-t4)]">Five classes of 2 to 3 hours: storytelling, adverts, short stories, UGC and your AI self. 25 lessons and five assignments.</p>
+          <button onClick={() => createTemplate.mutate({ template: 'creator' })} disabled={createTemplate.isPending} className="mt-4 rounded-xl bg-[var(--noc-blue)] px-4 py-3 font-black text-white disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60">Create Creator Course</button>
+          <h2 className="mt-6 text-2xl font-black">AI Storytelling and Virtual Filmmaking</h2>
           <p className="mt-2 text-sm font-semibold text-[var(--noc-t4)]">A reusable four-week course with eight lessons and four assignment templates.</p>
-          <button onClick={() => createTemplate.mutate()} disabled={createTemplate.isPending} className="mt-4 rounded-xl bg-[var(--noc-blue)] px-4 py-3 font-black text-white disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60">Duplicate Template</button>
+          <button onClick={() => createTemplate.mutate({ template: 'filmmaking' })} disabled={createTemplate.isPending} className="mt-4 rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-black text-[var(--noc-t1)] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60">Create Filmmaking Course</button>
+          {createTemplate.error && <p role="alert" className="mt-3 text-sm font-bold text-[var(--noc-magenta)]">{createTemplate.error.message}</p>}
         </Card>
 
         <Card>

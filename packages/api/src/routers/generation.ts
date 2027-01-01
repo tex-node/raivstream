@@ -22,16 +22,16 @@ import { getProviderRegistry, resolveModelAvailability } from '../lib/mediaProvi
 import { assertProviderAvailable, evaluateProviderGate } from '../lib/resilience/providerGate';
 import { moderatePrompt, moderationRejectMessage } from '../lib/promptModeration';
 import { scanAndUpdateVideo } from '../lib/contentScanner';
-import { estimateModelCreditCost, estimatePerSecondCosts } from '../lib/generationCost';
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { estimateModelCreditCost, estimatePerSecondCosts, modelCreditsPerSecond, PER_SECOND_DEFAULT_SECONDS, VEED_RENDER_RESOLUTION } from '../lib/generationCost';
 import { randomUUID } from 'node:crypto';
-import { getPublicUrlForKey } from '../lib/r2';
+import { checkPersonalUpload, createPrivateUpload, MAX_PERSONAL_UPLOAD_BYTES, openPrivateMedia, ownsPersonalUpload, personalUploadKey, PrivateStorageNotConfiguredError } from '../lib/privateMedia';
 import {
   gateVeedFabricInputs,
   hashUrl,
   logVeedAudit,
+  measureVeedAudioSeconds,
   scanVeedFabricOutput,
+  VEED_MAX_AUDIO_SECONDS,
 } from '../lib/veedFabricSafety';
 
 /**
@@ -62,33 +62,29 @@ const chargeKey  = (jobId: string, attempt: number) => `gen:charge:${jobId}:${at
 const refundKey  = (jobId: string, attempt: number) => `gen:refund:${jobId}:${attempt}`;
 const reserveKey = (jobId: string, attempt: number) => `reserve:${jobId}:${attempt}`;
 
-/**
- * D-002 B.1 - R2 client for presigning (mirrors the local helper in video.ts).
- * Endpoint/credentials are read lazily so importing this module never throws.
- */
-function getR2Client(): S3Client {
-  // Same env var the working video upload uses. An earlier version derived the
-  // endpoint from R2_ACCOUNT_ID, which is not set in production: that produced
-  // "https://.r2.cloudflarestorage.com" and an immediate browser "Failed to
-  // fetch" (DNS failure) rather than a signature error.
-  const endpoint = process.env.R2_ENDPOINT;
-  if (!endpoint) {
-    throw new TRPCError({
-      code: 'PRECONDITION_FAILED',
-      message: 'R2_ENDPOINT is not configured.',
-    });
+/** Refuses a private reference to somebody else's photo or recording. */
+async function assertOwnMedia(userId: string, ...refs: Array<string | undefined>): Promise<void> {
+  if (!refs.every((ref) => ownsPersonalUpload(ref, userId))) {
+    throw new TRPCError({ code: 'FORBIDDEN', message: 'That photo or recording is not yours. Please upload your own.' });
   }
+  const results = await Promise.all(refs.map((ref) => checkPersonalUpload(ref)));
+  if (results.includes('too-large')) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: 'That file is larger than 10 MB. Please upload a smaller one.' });
+  }
+  if (results.includes('missing')) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: 'That upload did not finish. Please upload the file again.' });
+  }
+}
 
-  return new S3Client({
-    region: 'auto',
-    endpoint,
-    credentials: {
-      accessKeyId: process.env.R2_ACCESS_KEY_ID ?? '',
-      secretAccessKey: process.env.R2_SECRET_ACCESS_KEY ?? '',
-    },
-    requestChecksumCalculation: 'WHEN_REQUIRED',
-    responseChecksumValidation: 'WHEN_REQUIRED',
-  });
+async function requestPersonalUpload(key: string, contentType: string) {
+  try {
+    return await createPrivateUpload(key, contentType);
+  } catch (error) {
+    if (error instanceof PrivateStorageNotConfiguredError) {
+      throw new TRPCError({ code: 'PRECONDITION_FAILED', message: error.message });
+    }
+    throw error;
+  }
 }
 
 async function balanceOf(prisma: any, userId: string): Promise<number> {
@@ -97,6 +93,35 @@ async function balanceOf(prisma: any, userId: string): Promise<number> {
     select: { balance: true },
   });
   return row?.balance ?? 0;
+}
+
+const AUDIO_LENGTH_UNREADABLE =
+  'We could not read the length of this recording, so we cannot price it. Nothing was charged. Try saving it as an MP3 and uploading it again.';
+
+/**
+ * What a per-second model is billed: resolution-specific key and exact seconds. Null for every flat
+ * model, and while VIDEO_PER_SECOND_PRICING is off. An avatar runs as long as its audio, so its
+ * seconds come from the measured recording and never from the client.
+ */
+function perSecondBilling(input: {
+  model: string;
+  resolution?: string | null;
+  duration?: number | null;
+  audioSeconds?: number | null;
+}): { featureKey: string; resolution: string; seconds: number } | null {
+  if (!isVideoPerSecondPricingEnabled()) return null;
+  if (input.model === 'H3_MAX') {
+    const resolution = input.resolution ?? '768P';
+    return { featureKey: h3MaxFeatureKey(resolution), resolution, seconds: input.duration ?? PER_SECOND_DEFAULT_SECONDS };
+  }
+  if (input.model === 'VEED_FABRIC') {
+    if (!input.audioSeconds || input.audioSeconds <= 0) {
+      throw new TRPCError({ code: 'BAD_REQUEST', message: AUDIO_LENGTH_UNREADABLE });
+    }
+    const resolution = VEED_RENDER_RESOLUTION; // whatever tier was asked for, this is what is delivered
+    return { featureKey: veedFabricFeatureKey(resolution), resolution, seconds: input.audioSeconds };
+  }
+  return null;
 }
 
 /**
@@ -180,8 +205,8 @@ async function createWithReserveSettle(
       negativePrompt: input.negativePrompt,
       duration:       input.duration,
       aspectRatio:    input.aspectRatio,
-      seedImageUrl:   input.seedImageUrl,
-      audioUrl:       input.audioUrl,
+      seedImageUrl:   await openPrivateMedia(input.seedImageUrl),
+      audioUrl:       await openPrivateMedia(input.audioUrl),
       resolution:     input.resolution,
     });
 
@@ -241,6 +266,11 @@ export const generationRouter = router({
             rateMap,
             perSecondEnabled: isVideoPerSecondPricingEnabled(),
           }),
+          creditsPerSecond: modelCreditsPerSecond({
+            model: id as SupportedModel,
+            rateMap,
+            perSecondEnabled: isVideoPerSecondPricingEnabled(),
+          }),
           // D-002 B.1 - every resolution's price so the Avatar picker shows the
           // real number before the user picks one.
           ...(isVideoPerSecondPricingEnabled()
@@ -271,7 +301,7 @@ export const generationRouter = router({
     .input(z.object({
       filename: z.string().min(1).max(200),
       contentType: z.string().max(100),
-      fileSizeBytes: z.number().positive().max(10 * 1024 * 1024),
+      fileSizeBytes: z.number().positive().max(MAX_PERSONAL_UPLOAD_BYTES),
     }))
     .mutation(async ({ ctx, input }) => {
       const ext = (input.filename.split('.').pop() ?? '').toLowerCase();
@@ -283,19 +313,51 @@ export const generationRouter = router({
         });
       }
 
-      const key = `avatar-audio/${ctx.user.id}/${randomUUID()}.${ext}`;
-      const client = getR2Client();
-      const uploadUrl = await getSignedUrl(
-        client,
-        new PutObjectCommand({
-          Bucket: process.env.R2_BUCKET_NAME!,
-          Key: key,
-          ContentType: input.contentType,
-        }),
-        { expiresIn: 900 },
+      const { uploadUrl, ref } = await requestPersonalUpload(
+        personalUploadKey('avatar-audio', ctx.user.id, `${randomUUID()}.${ext}`),
+        input.contentType,
       );
+      // `publicUrl` is the name installed mobile apps read. It is the private reference, not an address.
+      return { uploadUrl, ref, publicUrl: ref };
+    }),
 
-      return { key, uploadUrl, publicUrl: getPublicUrlForKey(key) };
+  /** The same for a picture: the face in an avatar, or the first frame of a video. */
+  requestPictureUpload: protectedProcedure
+    .input(z.object({
+      contentType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+      fileSizeBytes: z.number().positive().max(MAX_PERSONAL_UPLOAD_BYTES),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[input.contentType];
+      return requestPersonalUpload(
+        personalUploadKey('generation-pictures', ctx.user.id, `${randomUUID()}.${ext}`),
+        input.contentType,
+      );
+    }),
+
+  /**
+   * Avatar price for one recording, measured on the server so the button and the charge agree.
+   * `creditsByResolution` is null while per-second pricing is off (the flat price applies).
+   */
+  avatarQuote: protectedProcedure
+    .input(z.object({ audioUrl: z.string().url() }))
+    .query(async ({ ctx, input }) => {
+      await assertOwnMedia(ctx.user.id, input.audioUrl);
+      const seconds = await measureVeedAudioSeconds(input.audioUrl);
+      if (seconds === null) throw new TRPCError({ code: 'BAD_REQUEST', message: AUDIO_LENGTH_UNREADABLE });
+      if (seconds > VEED_MAX_AUDIO_SECONDS) {
+        throw new TRPCError({
+          code: 'BAD_REQUEST',
+          message: `This recording is ${Math.round(seconds)} seconds. The limit is ${VEED_MAX_AUDIO_SECONDS} seconds.`,
+        });
+      }
+      if (!isVideoPerSecondPricingEnabled()) return { seconds, creditsByResolution: null };
+      const rates = await ctx.prisma.featureCreditRate.findMany({
+        where:  { isActive: true, featureKey: { startsWith: 'generate:veed_fabric_' } },
+        select: { featureKey: true, creditsPerUnit: true },
+      });
+      const rateMap = Object.fromEntries(rates.map((r) => [r.featureKey, r.creditsPerUnit]));
+      return { seconds, creditsByResolution: estimatePerSecondCosts({ model: 'VEED_FABRIC', rateMap, seconds }) };
     }),
 
   /** Submit a new AI generation job */
@@ -317,8 +379,14 @@ export const generationRouter = router({
        * ("I confirm I have the rights and consent to use this image and audio").
        */
       consent:        z.boolean().optional(),
+      /**
+       * VEED_FABRIC: the price the user was shown (from `avatarQuote`). A higher charge is refused.
+       * Clients that predate the quote only ever showed the 5-second price, so that is their limit.
+       */
+      acceptedCredits: z.number().int().positive().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
+      await assertOwnMedia(ctx.user.id, input.seedImageUrl, input.audioUrl);
       // Check model availability
       const meta = MODEL_META[input.model as SupportedModel];
       if (meta.badge === 'coming-soon') {
@@ -391,22 +459,31 @@ export const generationRouter = router({
         });
 
       }
-      const isPerSecond = isVideoPerSecondPricingEnabled();
-      if (isPerSecond && (input.model === 'H3_MAX' || input.model === 'VEED_FABRIC')) {
-        const effectiveResolution =
-          input.model === 'H3_MAX'
-            ? (input.resolution ?? '768P')
-            : (input.resolution ?? '720p');
-        const perSecKey = input.model === 'H3_MAX'
-          ? h3MaxFeatureKey(effectiveResolution)
-          : veedFabricFeatureKey(effectiveResolution);
-        const unitCount = input.duration ?? 5;
+      const billing = perSecondBilling({ ...input, audioSeconds: perSecondGate?.audioSeconds });
+      if (billing) {
+        if (input.model === 'VEED_FABRIC') {
+          const rate = await resolveFeatureCreditRate(ctx.prisma, billing.featureKey);
+          const cost = perSecondCredits(billing.seconds, rate.cost);
+          const shown = input.acceptedCredits ?? perSecondCredits(PER_SECOND_DEFAULT_SECONDS, rate.cost);
+          if (rate.configured && cost > shown) {
+            throw new TRPCError({
+              code: 'PRECONDITION_FAILED',
+              message: `This recording is ${billing.seconds.toFixed(1)} seconds, so the video costs ${cost.toLocaleString('en')} credits. Nothing was charged. Refresh the page or update the app to see the new price, then try again.`,
+            });
+          }
+        }
         return createWithReserveSettle(
           ctx,
-          { ...input, prompt, resolution: effectiveResolution },
+          {
+            ...input,
+            prompt,
+            resolution: billing.resolution,
+            // The job row holds whole seconds; the charge uses the exact length.
+            ...(input.model === 'VEED_FABRIC' ? { duration: Math.ceil(billing.seconds) } : {}),
+          },
           meta,
-          perSecKey,
-          unitCount,
+          billing.featureKey,
+          billing.seconds,
           perSecondGate,
         );
       }
@@ -509,8 +586,8 @@ export const generationRouter = router({
           negativePrompt: input.negativePrompt,
           duration:       input.duration,
           aspectRatio:    input.aspectRatio,
-          seedImageUrl:   input.seedImageUrl,
-          audioUrl:       input.audioUrl,
+          seedImageUrl:   await openPrivateMedia(input.seedImageUrl),
+          audioUrl:       await openPrivateMedia(input.audioUrl),
           resolution:     input.resolution,
         });
 
@@ -733,7 +810,16 @@ export const generationRouter = router({
       }
 
       const meta = MODEL_META[job.model as SupportedModel];
-      const featureKey = MODEL_FEATURE_KEY[job.model as SupportedModel];
+      // A retry is priced like the first attempt: per second for clips and avatars, never the flat rate.
+      const billing = perSecondBilling({
+        model: job.model,
+        resolution: job.resolution,
+        duration: job.duration,
+        audioSeconds: job.model === 'VEED_FABRIC' && job.audioUrl && isVideoPerSecondPricingEnabled()
+          ? await measureVeedAudioSeconds(job.audioUrl)
+          : null,
+      });
+      const featureKey = billing?.featureKey ?? MODEL_FEATURE_KEY[job.model as SupportedModel];
       const attempt = job.retryCount + 1;
 
       // Claim the retry exactly once: atomically flip FAILED → QUEUED and bump
@@ -759,13 +845,21 @@ export const generationRouter = router({
           creditsUsed = await reserveCredits(ctx.prisma, {
             userId:          ctx.user.id,
             featureKey,
-            amount:          rate.cost,
+            amount:          billing ? perSecondCredits(billing.seconds, rate.cost) : rate.cost,
             idempotencyKey:  reserveKey(job.id, attempt),
             referenceId:     job.id,
             generationJobId: job.id,
             description:     `${meta.label} retry`,
           });
         } else {
+          let amountCredits: number | undefined;
+          if (billing) {
+            const rate = await resolveFeatureCreditRate(ctx.prisma, featureKey);
+            if (!rate.configured) {
+              throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: `No active credit rate configured for feature: ${featureKey}` });
+            }
+            amountCredits = perSecondCredits(billing.seconds, rate.cost);
+          }
           creditsUsed = await deductCredits(
             ctx.prisma,
             ctx.user.id,
@@ -773,6 +867,7 @@ export const generationRouter = router({
             job.id,
             `${meta.label} retry`,
             chargeKey(job.id, attempt),
+            ...(amountCredits === undefined ? [] : [{ amountCredits }]),
           );
         }
       } catch (err) {
@@ -792,8 +887,8 @@ export const generationRouter = router({
           negativePrompt: job.negativePrompt ?? undefined,
           duration:       job.duration,
           aspectRatio:    job.aspectRatio,
-          seedImageUrl:   job.seedImageUrl ?? undefined,
-          audioUrl:       job.audioUrl ?? undefined,
+          seedImageUrl:   await openPrivateMedia(job.seedImageUrl ?? undefined),
+          audioUrl:       await openPrivateMedia(job.audioUrl ?? undefined),
           resolution:     job.resolution ?? undefined,
         });
 

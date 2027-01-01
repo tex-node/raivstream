@@ -38,8 +38,9 @@ import {
   promoteForReview,
 } from '../lib/creativeCritic';
 import { DEFAULT_R16_STORY_VISUAL_STYLE, DEFAULT_STORY_VISUAL_STYLE, enforceR16Style, isR16VisualStyle, normaliseStoryVisualStyle, styleLabel, stylePromptBlock, type StoryVisualStyleKey } from '../lib/storyVisualStyles';
+import { referencePictureCredits } from '../lib/generationCost';
 import { snapshotChapterVersion } from '../lib/story/chapterVersioning';
-import { createBatchRun, runBatch, recoverStuckBatchRuns, type BatchDeps } from '../lib/story/batchGeneration';
+import { batchSceneCosts, createBatchRun, runBatch, recoverStuckBatchRuns, type BatchDeps } from '../lib/story/batchGeneration';
 import { randomBytes } from 'node:crypto';
 import {
   SEQUENCE_CAMERA_MOVEMENTS,
@@ -294,9 +295,24 @@ function shareNotFound(): TRPCError {
 
 /** R16-04 — batch worker deps built from a request context (real scene-image path). */
 export async function batchDepsFor(ctx: any): Promise<BatchDeps> {
-  const featureKey = MODEL_FEATURE_KEY['FLUX2' as SupportedModel];
+  const perItemCost = await getFeatureCreditCost(ctx.prisma, MODEL_FEATURE_KEY.FLUX2);
   return {
-    perItemCost: featureKey ? await getFeatureCreditCost(ctx.prisma, featureKey) : 0,
+    perItemCost,
+    // Mirrors the routing and charge in `generateSceneImageAsset`.
+    sceneCosts: async (projectId, sceneIds) => {
+      const costs = new Map<string, number>();
+      if (!isFalCapabilityLive(readFalMediaConfig(), 'imageEdit')) return costs;
+      const editRate = await getFeatureCreditCost(ctx.prisma, MODEL_FEATURE_KEY.FLUX2_EDIT);
+      const scenes = await ctx.prisma.storySceneSeed.findMany({
+        where: { id: { in: sceneIds }, projectId },
+        include: { project: { include: { characterMemory: { orderBy: { createdAt: 'asc' } } } } },
+      });
+      for (const scene of scenes) {
+        const references = await fetchApprovedReferences(ctx.prisma, characterReferencesFromScene(scene, scene.project.characterMemory));
+        if (references.length > 0) costs.set(scene.id, referencePictureCredits(editRate, references.length));
+      }
+      return costs;
+    },
     generateScene: async (run, sceneId) => {
       const result: any = await generateSceneImageAsset(ctx, { projectId: run.projectId, sceneId, model: 'FLUX2' as SceneImageModel });
       const asset = result?.asset;
@@ -3092,7 +3108,10 @@ async function generateSceneImageAsset(
 
   try {
     if (featureKey) {
-        creditsUsed = await deductCredits(ctx.prisma, ctx.user.id, featureKey, generationRef, `Story scene image: ${scene.title}`, creditKeys.sceneImage.charge(asset.id));
+        const amountCredits = imageUrls.length > 1
+          ? referencePictureCredits(await getFeatureCreditCost(ctx.prisma, featureKey), imageUrls.length)
+          : undefined;
+        creditsUsed = await deductCredits(ctx.prisma, ctx.user.id, featureKey, generationRef, `Story scene image: ${scene.title}`, creditKeys.sceneImage.charge(asset.id), { amountCredits });
     }
 
     await trackStoryAnalytics(ctx, {
@@ -5667,7 +5686,13 @@ export const storyRouter = router({
       const project = await ctx.prisma.storyProject.findFirst({ where: { id: input.projectId, userId: ctx.user.id }, select: { id: true } });
       if (!project) throw new TRPCError({ code: 'NOT_FOUND', message: 'Story project not found' });
       const deps = await batchDepsFor(ctx);
-      return { sceneCount: input.sceneIds.length, perItemCost: deps.perItemCost, estimated: input.sceneIds.length * deps.perItemCost };
+      const costs = await batchSceneCosts(deps, input.projectId, input.sceneIds);
+      return {
+        sceneCount: input.sceneIds.length,
+        // The dearest scene, so "keep going" always raises the limit enough for the next one.
+        perItemCost: Math.max(...costs),
+        estimated: costs.reduce((sum, cost) => sum + cost, 0),
+      };
     }),
 
   resumeBatchRun: protectedProcedure

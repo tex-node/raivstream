@@ -31,7 +31,7 @@ export function normalizeIntentText(text: string): string {
 const TYPE_SIGNALS: Record<Exclude<CreativeProjectType, 'UNKNOWN'>, string[]> = {
   COMMERCIAL: [
     'commercial', 'advert', 'ad campaign', 'campaign', 'brand', 'product', 'promote',
-    'promotional', 'promotion', 'launch', 'market', 'sell', 'boost', 'cta', 'offer',
+    'promotional', 'promotion', 'launch', 'sell', 'boost', 'cta', 'offer',
     'skincare', 'makeup', 'fashion', 'premium', 'luxurious', 'modern brand',
   ],
   // EDUCATION is intent and FORM, not a lone verb (2026-11-06). "teaches it to fly" is an action
@@ -65,6 +65,12 @@ const TYPE_SIGNALS: Record<Exclude<CreativeProjectType, 'UNKNOWN'>, string[]> = 
  */
 const NARRATIVE_FORM = /\b(a|an|the)\s+[a-z][a-z\s-]{2,40}?\b(finds|found|discovers|returns|learns|teaches|rescues|saves|flees|meets|befriends|grows|loses|drifts|wanders|waits|watches|remembers|dreams|walks|runs|climbs|hides|escapes|searches|follows|arrives|leaves|begins|ends)\b/i;
 
+/**
+ * Marketing something, as opposed to a market. "Market my serum" is an advert; "a girl at the night
+ * market" is a story.
+ */
+export const MARKETING = /\bmarketing\b|(?<!\b(?:the|a|an|at|in|this|that|her|his|their|our|my|night|street|village|local|busy|open|food|fish|flea)\s)\bmarket\s+(?:my|our|a|an|the|this|these|new)\b/i;
+
 function signalScore(text: string, signals: string[]): number {
   const lower = text.toLowerCase();
   return signals.reduce((score, signal) => (lower.includes(signal) ? score + 1 : score), 0);
@@ -73,7 +79,7 @@ function signalScore(text: string, signals: string[]): number {
 export function detectProjectType(text: string): { type: CreativeProjectType; confidence: number; signals: Record<string, number> } {
   const scores = (Object.keys(TYPE_SIGNALS) as Exclude<CreativeProjectType, 'UNKNOWN'>[]).map((type) => ({
     type,
-    score: signalScore(text, TYPE_SIGNALS[type]),
+    score: signalScore(text, TYPE_SIGNALS[type]) + (type === 'COMMERCIAL' && MARKETING.test(text) ? 1 : 0),
   }));
   const signals = Object.fromEntries(scores.map(({ type, score }) => [type, score]));
   // Narrative form promotes STORY by one, so a single education noun cannot outvote a story.
@@ -111,9 +117,9 @@ const TONE_SIGNALS: Array<[string, string[]]> = [
 ];
 
 export function extractDurationSeconds(text: string): number | undefined {
-  const minute = text.match(/(\d+)[\s-]*(minute|min)\b/i);
+  const minute = text.match(/(\d+)[\s-]*(minutes?|mins?)\b/i);
   if (minute) return Number(minute[1]) * 60;
-  const second = text.match(/(\d+)[\s-]*(second|sec)\b/i);
+  const second = text.match(/(\d+)[\s-]*(seconds?|secs?)\b/i);
   if (second) return Number(second[1]);
   return undefined;
 }

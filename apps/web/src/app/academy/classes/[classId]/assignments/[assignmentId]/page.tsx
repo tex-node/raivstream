@@ -48,6 +48,11 @@ export default function AcademyAssignmentPage() {
   if (assignment.error) return <AcademyShell title="Assignment unavailable"><EmptyState>{assignment.error.message}</EmptyState></AcademyShell>;
   if (!data) return null;
 
+  // Adverts, phone videos and avatars are not Story Workspace projects, so an assignment with no workspace stage can be
+  // handed in as a link and notes. `submitAssignment` has always accepted that; only this page insisted on a project.
+  const needsProject = Boolean(data.requiredWorkspaceStage);
+  const canSubmit = needsProject ? Boolean(selectedProjectId) : Boolean(selectedProjectId || submissionText.trim());
+
   const rubric = Array.isArray(data.rubric) ? data.rubric : [];
 
   return (
@@ -73,17 +78,17 @@ export default function AcademyAssignmentPage() {
 
           <Card>
             <p className="text-sm font-black uppercase text-[#2fbf71]">Submit Work</p>
-            <h2 className="text-2xl font-black">Attach Story Workspace Project</h2>
+            <h2 className="text-2xl font-black">{needsProject ? 'Attach Story Workspace Project' : 'Add a Link and Notes'}</h2>
             <div className="mt-4 grid gap-3">
               <select value={selectedProjectId} onChange={(event) => setProjectId(event.target.value)} className="rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-bold text-[var(--noc-t1)] outline-none focus:border-[var(--noc-blue)]">
-                <option value="">Choose a project</option>
+                <option value="">{needsProject ? 'Choose a project' : 'No Story Workspace project (optional)'}</option>
                 {(projects.data ?? []).map((project: any) => <option key={project.id} value={project.id}>{project.title}</option>)}
               </select>
-              <textarea value={submissionText} onChange={(event) => setSubmissionText(event.target.value)} placeholder="Add a creative statement, reflection, or notes for your instructor." className="min-h-32 rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-semibold text-[var(--noc-t1)] placeholder:text-[var(--noc-t6)] outline-none focus:border-[var(--noc-blue)]" />
+              <textarea value={submissionText} onChange={(event) => setSubmissionText(event.target.value)} placeholder={needsProject ? 'Add a creative statement, reflection, or notes for your instructor.' : 'Paste a link to your video, then add the notes the instructions ask for.'} className="min-h-32 rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-4 py-3 font-semibold text-[var(--noc-t1)] placeholder:text-[var(--noc-t6)] outline-none focus:border-[var(--noc-blue)]" />
               <div className="flex flex-wrap gap-3">
                 <button
                   onClick={() => submit.mutate({ assignmentId, projectId: selectedProjectId || undefined, submissionText: submissionText || undefined })}
-                  disabled={submit.isPending || !selectedProjectId || closed}
+                  disabled={submit.isPending || !canSubmit || closed}
                   className="rounded-xl bg-[#2fbf71] px-4 py-3 font-black text-white disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2fbf71]/60"
                 >
                   Submit Work
