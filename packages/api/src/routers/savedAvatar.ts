@@ -8,6 +8,8 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { creativeProcedure, router } from '../trpc';
+import { assertNotFilming, removeMembers } from '../lib/creative/production/castLibrary';
+import { CreativeError } from '../lib/creative/shared/errors';
 import {
   checkPersonalUpload,
   deleteAllPersonalUploads,
@@ -27,6 +29,9 @@ const PREVIEW_LINK_SECONDS = 10 * 60;
 /** A video is made well within this. Older unfinished jobs are stuck and must not block a deletion. */
 const IN_USE_MS = 60 * 60 * 1000;
 
+/** The cast members made from one photo, or from any of them. */
+const castFrom = (pictureRef?: string) => ({ isRealPerson: true, ...(pictureRef ? { pictureUrl: pictureRef } : {}) });
+
 async function assertNotInUse(ctx: { prisma: any; user: { id: string } }, pictureRef?: string): Promise<void> {
   const active = await ctx.prisma.generationJob.count({
     where: {
@@ -39,6 +44,9 @@ async function assertNotInUse(ctx: { prisma: any; user: { id: string } }, pictur
   if (active > 0) {
     throw new TRPCError({ code: 'CONFLICT', message: 'A video is still being made. Nothing was deleted. Try again when it finishes.' });
   }
+  await assertNotFilming(ctx.prisma, ctx.user.id, castFrom(pictureRef)).catch((error) => {
+    throw error instanceof CreativeError ? new TRPCError({ code: 'CONFLICT', message: error.message }) : error;
+  });
 }
 
 function storageError(error: unknown, message: string): TRPCError {
@@ -99,6 +107,7 @@ export const savedAvatarRouter = router({
       await deletePersonalUpload(avatar.pictureRef).catch((error) => {
         throw storageError(error, 'The photo could not be deleted. Please try again.');
       });
+      await removeMembers(ctx.prisma, ctx.user.id, castFrom(avatar.pictureRef));
       await ctx.prisma.savedAvatar.deleteMany({ where: { id: avatar.id, userId: ctx.user.id } });
       return { deleted: true };
     }),
@@ -109,6 +118,7 @@ export const savedAvatarRouter = router({
     const deleted = await deleteAllPersonalUploads(ctx.user.id).catch((error) => {
       throw storageError(error, 'Some files may not have been deleted. Please try again.');
     });
+    await removeMembers(ctx.prisma, ctx.user.id, castFrom());
     await ctx.prisma.savedAvatar.deleteMany({ where: { userId: ctx.user.id } });
     return { deleted };
   }),

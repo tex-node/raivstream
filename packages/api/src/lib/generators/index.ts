@@ -33,6 +33,7 @@ import { VEED_RENDER_RESOLUTION } from '../generationCost';
 import { submitFalVeed, getFalVeedStatus, cancelFalVeed } from './falVeed';
 import type { GenerationJobError, GenerationJobState } from './jobModel';
 import { getDefaultProviderLimiter, providerIdForModel } from './providerRateLimit';
+import { openPrivateMedia } from '../privateMedia';
 import { breakerFor } from '../resilience/circuitBreaker';
 import { MediaProviderError } from '../mediaProviders';
 
@@ -176,7 +177,8 @@ async function dispatchSubmitGenerationJob(input: GenerateInput): Promise<Genera
     case 'FLUX2_EDIT': {
       const jobId = await submitFalFlux2Edit({
         prompt:       input.prompt,
-        imageUrls:    input.imageUrls ?? [],
+        // Someone cast from the library may be a private photo, which opens only as it is handed over.
+        imageUrls:    await Promise.all((input.imageUrls ?? []).map((url) => openPrivateMedia(url))),
         aspectRatio:  input.aspectRatio,
         seed:         input.seed,
       });

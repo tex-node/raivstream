@@ -11,6 +11,8 @@ type Row = { id: string; userId: string; pictureRef: string; consentText: string
 let files: Set<string>;
 let deleteFails: boolean;
 let rows: Row[];
+let cast: Array<{ userId: string; pictureUrl: string; isRealPerson: boolean }>;
+let filming: boolean;
 let activeJobs: Array<{ seedImageUrl: string; updatedAt: Date }>;
 
 const matches = (row: Row, where: Partial<Row>) => Object.entries(where).every(([key, value]) => row[key as keyof Row] === value);
@@ -25,6 +27,14 @@ function callerFor(userId = 'u1', isR16 = false) {
       create: async ({ data }: any) => { const row = { id: `a${rows.length + 1}`, consentAt: new Date(), ...data }; rows.push(row); return row; },
       deleteMany: async ({ where }: any) => { rows = rows.filter((row) => !matches(row, where)); return { count: 1 }; },
     },
+    savedCastMember: { deleteMany: async ({ where }: any) => { cast = cast.filter((member) => !Object.entries(where).every(([key, value]) => (member as any)[key] === value)); } },
+    characterReferenceAsset: {
+      findMany: async ({ where }: any) => cast.filter((member) => Object.entries(where.castMember).every(([key, value]) => (member as any)[key] === value)).map(() => ({ id: 'casting', projectId: 'film' })),
+      deleteMany: async () => ({ count: 0 }),
+    },
+    storyCharacterMemory: { updateMany: async () => ({ count: 0 }) },
+    creativeProject: { findFirst: async () => (filming ? { title: 'My film' } : null) },
+    $transaction: async (work: any) => Promise.all(work),
     generationJob: {
       count: async ({ where }: any) => activeJobs.filter((job) =>
         job.updatedAt > where.updatedAt.gt && (!where.seedImageUrl || job.seedImageUrl === where.seedImageUrl)).length,
@@ -41,6 +51,8 @@ beforeEach(() => {
   files = new Set(['private/generation-pictures/u1/me.jpg']);
   rows = [];
   activeJobs = [];
+  cast = [];
+  filming = false;
   deleteFails = false;
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(S3Client.prototype, 'send').mockImplementation((async (command: any) => {
@@ -67,6 +79,21 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 const save = (pictureRef = MINE, consentText = AVATAR_CONSENT) => callerFor().save({ pictureRef, consentText });
 
 describe('My avatar', () => {
+  it('takes a deleted photo out of the cast, but not while a film is using it', async () => {
+    await save();
+    const other = { userId: 'u1', pictureUrl: 'https://cdn/drawn.png', isRealPerson: false };
+    cast = [{ userId: 'u1', pictureUrl: MINE, isRealPerson: true }, other];
+    filming = true;
+    await expect(callerFor().delete({ id: 'a1' })).rejects.toThrow(/being made/);
+    await expect(callerFor().deleteAllUploads()).rejects.toThrow(/being made/);
+    expect(files.size).toBe(1);
+
+    filming = false;
+    await callerFor().delete({ id: 'a1' });
+    expect(files.size).toBe(0);
+    expect(cast).toEqual([other]);
+  });
+
   it('keeps the photo with the words agreed to, and previews it through a 10-minute link', async () => {
     await save();
     expect(rows[0]).toMatchObject({ userId: 'u1', pictureRef: MINE, consentText: AVATAR_CONSENT });

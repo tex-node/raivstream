@@ -2,81 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { approveCastPicture, listCast, makeCastPicture, undoCastApproval } from '../cast';
 import { resolveCreativeReferences } from '../identityBlock';
 import { ProductionPlanService } from '../service';
-
-/** A small in-memory database that evaluates the real where clauses. */
-type Row = Record<string, any>;
-function matches(row: Row | null, where: Row = {}): boolean {
-  return Object.entries(where).every(([key, condition]) => {
-    if (key === 'AND') return condition.every((part: Row) => matches(row, part));
-    if (key === 'OR') return condition.some((part: Row) => matches(row, part));
-    const value = row?.[key] ?? null;
-    if (condition === null || typeof condition !== 'object') return value === condition;
-    if ('in' in condition) return condition.in.includes(value);
-    if ('not' in condition) return value !== condition.not;
-    if ('lt' in condition) return value < condition.lt;
-    return value !== null && matches(value, condition);
-  });
-}
-
-const CAST = [
-  { name: 'Ada', visualDescription: 'A tall woman; appearance proposed and pending creator approval.' },
-  { name: 'Max', visualDescription: 'a golden puppy' },
-];
-
-function database(options: { rate?: number; balance?: number; characters?: Row[]; status?: string } = {}) {
-  const projects: Row[] = ['film', 'sequel'].map((id) => ({
-    id, userId: 'owner', status: options.status ?? 'APPROVED',
-    bible: { id: `bible-${id}`, characters: options.characters ?? CAST, visualLanguage: { style: 'watercolour' } },
-  }));
-  const refs: Row[] = [];
-  const ledger: Row[] = [];
-  const balance = { value: options.balance ?? 1000 };
-  let clock = 0;
-  const prisma: any = {
-    creativeProject: {
-      findFirst: async ({ where }: Row) => projects.find((row) => matches(row, where)) ?? null,
-      findMany: async ({ where }: Row) => projects.filter((row) => matches(row, where)),
-      update: vi.fn(),
-    },
-    creativeProductionPlan: { create: vi.fn(), update: vi.fn() },
-    creativeBible: {
-      update: async ({ where, data }: Row) => {
-        projects.find((row) => row.bible.id === where.id)!.bible.characters = data.characters;
-      },
-    },
-    characterReferenceAsset: {
-      findFirst: async ({ where }: Row) => refs.find((row) => matches(row, where)) ?? null,
-      findMany: async ({ where }: Row) => refs.filter((row) => matches(row, where)).sort((a, b) => b.order - a.order),
-      count: async ({ where }: Row) => refs.filter((row) => matches(row, where)).length,
-      create: async ({ data }: Row) => {
-        if (refs.some((row) => row.id === data.id)) throw Object.assign(new Error('duplicate'), { code: 'P2002' });
-        refs.push({ characterId: null, approvedAt: null, createdAt: new Date(), order: (clock += 1), ...data });
-      },
-      update: async ({ where, data }: Row) => Object.assign(refs.find((row) => row.id === where.id)!, data),
-      updateMany: async ({ where, data }: Row) => {
-        const hit = refs.filter((row) => matches(row, where));
-        hit.forEach((row) => Object.assign(row, data));
-        return { count: hit.length };
-      },
-    },
-    featureCreditRate: { findUnique: async () => (options.rate === 0 ? null : { creditsPerUnit: options.rate ?? 80, isActive: true }) },
-    creditTransaction: {
-      findUnique: async ({ where }: Row) => ledger.find((row) => row.idempotencyKey === where.idempotencyKey) ?? null,
-      create: async ({ data }: Row) => void ledger.push(data),
-    },
-    creditBalance: {
-      findUnique: async () => ({ balance: balance.value }),
-      updateMany: async ({ where, data }: Row) => {
-        if (balance.value < where.balance.gte) return { count: 0 };
-        balance.value -= data.balance.decrement;
-        return { count: 1 };
-      },
-      upsert: async ({ update }: Row) => ({ balance: (balance.value += update.balance.increment) }),
-    },
-    $transaction: async (work: any) => (typeof work === 'function' ? work(prisma) : Promise.all(work)),
-  };
-  return { prisma, projects, refs, ledger, balance };
-}
+import { CAST, castDatabase as database, type Row } from './castDatabase';
 
 const moderate = async () => ({ allowed: true }) as never;
 const painter = () => {
@@ -205,9 +131,9 @@ describe('approving a cast picture', () => {
     const { db, first } = await withPictures();
     await approveCastPicture(db.prisma, { ...at, assetId: first.assetId });
     const sequel = { ...at, projectId: 'sequel' };
-    expect((await listCast(db.prisma, sequel)).members[0]!.approved).toEqual({ url: first.url, fromElsewhere: true });
+    expect((await listCast(db.prisma, sequel)).members[0]!.approved).toMatchObject({ url: first.url, fromElsewhere: true });
     await undoCastApproval(db.prisma, { ...sequel, name: 'Ada' });
-    expect((await listCast(db.prisma, at)).members[0]!.approved).toEqual({ url: first.url, fromElsewhere: false });
+    expect((await listCast(db.prisma, at)).members[0]!.approved).toMatchObject({ url: first.url, fromElsewhere: false });
   });
 
   it('prefers the picture approved in this film over one from another', async () => {

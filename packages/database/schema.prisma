@@ -382,6 +382,7 @@ model User {
   refreshTokens      RefreshToken[]
   generationJobs     GenerationJob[]
   savedAvatars       SavedAvatar[]
+  savedCastMembers   SavedCastMember[]
   movieRenderJobs    MovieRenderJob[]
   audioAssets        AudioAsset[]
   organizationMemberships OrganizationMember[]
@@ -947,6 +948,28 @@ model SavedAvatar {
   @@map("saved_avatars")
 }
 
+/// Someone an account keeps to cast in any film or story. Casting writes a CharacterReferenceAsset in
+/// the project that points back here, so "where used" and deletion follow that link.
+model SavedCastMember {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name         String
+  description  String
+  pictureUrl   String    // a real person's photo is a private reference (lib/privateMedia), never an address
+  isRealPerson Boolean   @default(false)
+  /// Required for a real person: the words they agreed to for being cast, separate from saving the photo.
+  consentText  String?
+  consentAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  castings CharacterReferenceAsset[]
+
+  @@unique([userId, pictureUrl])
+  @@map("saved_cast_members")
+}
+
 model StoryProject {
   id             String             @id @default(cuid())
   userId         String
@@ -1427,6 +1450,10 @@ model CharacterReferenceAsset {
   lastUsedAt      DateTime?
   lastJobId       String?
 
+  /// Set when the picture was cast from the library. Such a row is approved for this project only.
+  castMemberId    String?
+  castMember      SavedCastMember? @relation(fields: [castMemberId], references: [id], onDelete: Cascade)
+
   medias          CharacterReferenceMedia[]
 
   createdAt       DateTime                      @default(now())
@@ -1436,6 +1463,7 @@ model CharacterReferenceAsset {
   @@index([projectId, status])
   @@index([projectId, category])
   @@index([userId])
+  @@index([castMemberId])
   @@map("character_reference_assets")
   /// When a human approved this reference for conditioning. Creative projects cannot own a
   /// StoryCharacterMemory, so their approval has to live on the asset itself; story-owned

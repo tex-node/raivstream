@@ -47,6 +47,7 @@ packages/api/src/lib/contentScanner.ts   — scanAndUpdateVideo() — OpenAI omn
 packages/api/src/lib/r2.ts            — uploadBufferToR2(), mirrorUrlToR2() — server-side R2 uploads for AI generation output
 packages/api/src/lib/privateMedia.ts   - personal uploads (own photos, recordings, New film pictures): private bucket, stored as raiv-private:/// references; call openPrivateMedia() just before a provider or safety check fetches one
 packages/api/src/routers/savedAvatar.ts - "My avatar": saved private photos with consent record, plus delete-all for a person's own uploads; UI in components/media/MyAvatar.tsx and the mobile Avatar tab
+packages/api/src/lib/creative/production/castLibrary.ts - "My cast": people kept per account (SavedCastMember) and cast in any film or story; a casting is a CharacterReferenceAsset with castMemberId and counts only in its own project. Real-person photos need CAST_CONSENT, stay private references, and are opened in generators/index.ts
 packages/api/src/lib/academyVideos.ts - finished videos a student can hand in (AcademySubmission.submittedAssetId = "source:id"), looked up as the student's own each time
 packages/api/src/lib/analytics.ts     - first-party event tracking for Story Playground funnel and feedback
 packages/api/src/lib/academyTemplates.ts - reusable Academy filmmaking course and rubric templates
@@ -99,6 +100,7 @@ apps/mobile/
 
 apps/web/src/
   components/media/PicturePicker.tsx    — upload, phone camera or link; used by Avatar and AI Studio (generation.requestPictureUpload)
+  components/cast/                      - CastPicker ("Choose from My cast") and SaveToCast, used in New film and Story Playground; page at app/cast/page.tsx
   components/creative/FilmActions.tsx   — Download + Publish to Feed on a finished New film
   app/page.tsx                        — TikTok-style feed visible to ALL users (signed-in and guests)
   app/layout.tsx                      — root layout (async server component — reads x-r16-mode header, injects R16Provider)

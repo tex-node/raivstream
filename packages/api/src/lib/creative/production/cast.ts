@@ -10,6 +10,7 @@ import type { Prisma, PrismaClient } from '@raivstream/database';
 import { creditKeys } from '../../credits/idempotencyKeys';
 import { chargeOrThrow, getFeatureCreditCost, MODEL_FEATURE_KEY, refundCredits } from '../../credits';
 import { moderatePrompt, moderationRejectMessage } from '../../promptModeration';
+import { openPrivateMedia } from '../../privateMedia';
 import { isCreativeProductionEnabled } from '../featureFlags';
 import { CreativeError } from '../shared/errors';
 import { generateStill } from './generationAdapter';
@@ -21,6 +22,7 @@ const INTERRUPTED_AFTER_MS = 10 * 60_000;
 const NEGATIVE_PROMPT = 'multiple people, crowd, text, watermark, extra limbs, deformed hands, scene background';
 const NOT_MADE = 'This picture could not be made. You have not been charged.';
 const MAX_HISTORY = 8;
+export const PREVIEW_LINK_SECONDS = 10 * 60;
 
 type BibleCharacter = Record<string, unknown> & { name?: string; visualDescription?: string };
 
@@ -33,8 +35,11 @@ export interface CastPicture {
 export interface CastMember {
   name: string;
   description: string;
-  /** The picture the film will use. `fromElsewhere` means it was approved in another of the creator's stories or films. */
-  approved: { url: string; fromElsewhere: boolean } | null;
+  /**
+   * The picture the film will use. `fromElsewhere` means it was approved in another of the creator's stories
+   * or films; `fromLibrary` that it was chosen from their cast. `url` is null if a private photo cannot be opened.
+   */
+  approved: { id: string; url: string | null; fromElsewhere: boolean; fromLibrary: boolean } | null;
   making: boolean;
   error: string | null;
   pictures: CastPicture[];
@@ -55,14 +60,14 @@ function cleanDescription(value: unknown): string {
   return typeof value === 'string' ? value.replace(/;\s*appearance proposed and pending creator approval\.?/i, '.').trim() : '';
 }
 
-function descriptionOf(properties: unknown): string | null {
+export function descriptionOf(properties: unknown): string | null {
   const entry = Array.isArray(properties)
     ? (properties as Array<{ key?: string; values?: unknown[] }>).find((item) => item?.key === 'description')
     : undefined;
   return typeof entry?.values?.[0] === 'string' ? entry.values[0] : null;
 }
 
-async function loadProject(prisma: PrismaClient, projectId: string, userId: string) {
+export async function loadProject(prisma: PrismaClient, projectId: string, userId: string) {
   if (!isCreativeProductionEnabled()) throw new CreativeError('CREATIVE_DISABLED', 'New film production is not available right now.');
   const project = await prisma.creativeProject.findFirst({
     where: { id: projectId, userId },
@@ -81,7 +86,7 @@ async function loadProject(prisma: PrismaClient, projectId: string, userId: stri
   };
 }
 
-function memberOf(project: Awaited<ReturnType<typeof loadProject>>, name: string): CreativeCharacterRef {
+export function memberOf(project: Awaited<ReturnType<typeof loadProject>>, name: string): CreativeCharacterRef {
   const member = project.cast.pictured.find((character) => character.name === name.trim());
   if (!member) throw new CreativeError('CAST_INVALID', 'That character is not in this film\'s cast.');
   return member;
@@ -106,7 +111,7 @@ async function failPicture(prisma: PrismaClient, userId: string, assetId: string
 }
 
 /** A restart can interrupt a picture after it was charged. The next look at the cast refunds it. */
-async function refundInterrupted(prisma: PrismaClient, projectId: string, userId: string): Promise<void> {
+export async function refundInterrupted(prisma: PrismaClient, projectId: string, userId: string): Promise<void> {
   const rows = await prisma.characterReferenceAsset.findMany({
     where: { projectId, characterId: null, status: 'GENERATING', createdAt: { lt: new Date(Date.now() - INTERRUPTED_AFTER_MS) } },
     select: { id: true },
@@ -128,27 +133,34 @@ export async function listCast(prisma: PrismaClient, input: { projectId: string;
     getFeatureCreditCost(prisma, FEATURE_KEY),
     findReferences(prisma, { userId: input.userId, projectId: project.id, names }),
     prisma.characterReferenceAsset.findMany({
-      where: { projectId: project.id, characterId: null, characterName: { in: names } },
+      where: { projectId: project.id, characterId: null, castMemberId: null, characterName: { in: names } },
       orderBy: { createdAt: 'desc' },
       select: { id: true, characterName: true, status: true, assetUrl: true, errorMessage: true },
     }),
   ]);
 
-  const members = project.cast.pictured.map((character): CastMember => {
+  const members = await Promise.all(project.cast.pictured.map(async (character): Promise<CastMember> => {
     const own = rows.filter((row) => row.characterName === character.name);
     const reference = used.get(character.name);
     const approved = reference?.approved ? reference : null;
     return {
       name: character.name,
       description: cleanDescription(character.visualDescription),
-      approved: approved ? { url: approved.url, fromElsewhere: approved.projectId !== project.id } : null,
+      approved: approved
+        ? {
+            id: approved.id,
+            url: await openPrivateMedia(approved.url, PREVIEW_LINK_SECONDS).catch(() => null),
+            fromElsewhere: approved.projectId !== project.id,
+            fromLibrary: approved.castMemberId !== null,
+          }
+        : null,
       making: own.some((row) => row.status === 'GENERATING'),
       error: own[0]?.status === 'FAILED' ? own[0].errorMessage ?? NOT_MADE : null,
       pictures: own
         .flatMap((row) => (row.status === 'READY' && row.assetUrl ? [{ id: row.id, url: row.assetUrl, approved: row.id === approved?.id }] : []))
         .filter((picture, index) => index < MAX_HISTORY || picture.approved),
     };
-  });
+  }));
   return { price: price > 0 ? price : null, ready: members.every((member) => member.approved), locked, members, wordsOnly };
 }
 
@@ -160,9 +172,19 @@ export async function makeCastPicture(
   const project = await loadProject(prisma, input.projectId, input.userId);
   const { name, visualDescription } = memberOf(project, input.name);
   const description = input.description?.trim() || cleanDescription(visualDescription);
+  return drawCastPicture(prisma, { ...input, projectId: project.id, name, description, style: project.style }, deps);
+}
+
+/** Draw, charge for and keep one picture. Shared with the cast library, whose `projectId` is `libraryScope`. */
+export async function drawCastPicture(
+  prisma: PrismaClient,
+  input: { projectId: string; userId: string; name: string; description: string; style: string; maxCredits: number },
+  deps: { generate?: typeof generateStill; moderate?: typeof moderatePrompt } = {},
+): Promise<{ assetId: string; url: string; creditsUsed: number }> {
+  const { projectId, name, description } = input;
   const prompt =
     `Character reference portrait of ${name}${description ? `: ${description.replace(/\.$/, '')}` : ''}. ` +
-    `One character only, facing the camera, head to waist, plain background, even light. Style: ${project.style}.`;
+    `One character only, facing the camera, head to waist, plain background, even light. Style: ${input.style}.`;
 
   // Before any charge: a refused description costs nothing.
   const verdict = await (deps.moderate ?? moderatePrompt)(prompt);
@@ -174,19 +196,20 @@ export async function makeCastPicture(
     throw new CreativeError('PRICE_CHANGED', `A cast picture now costs ${price.toLocaleString('en-US')} credits. Check the new price and try again.`);
   }
 
-  await refundInterrupted(prisma, project.id, input.userId);
+  await refundInterrupted(prisma, projectId, input.userId);
   const busy = new CreativeError('CAST_BUSY', `A picture of ${name} is already being made.`);
-  const mine = { projectId: project.id, characterId: null, characterName: name } satisfies Prisma.CharacterReferenceAssetWhereInput;
+  // Library castings come and go, so counting them would hand out an id that was already used.
+  const mine = { projectId, characterId: null, castMemberId: null, characterName: name } satisfies Prisma.CharacterReferenceAssetWhereInput;
   if (await prisma.characterReferenceAsset.findFirst({ where: { ...mine, status: 'GENERATING' }, select: { id: true } })) throw busy;
 
   // The id counts the attempts, so two clicks at the same moment ask for the same row and only one is made and charged.
   const attempt = (await prisma.characterReferenceAsset.count({ where: mine })) + 1;
-  const assetId = `cast_${createHash('sha256').update(JSON.stringify([project.id, name, attempt])).digest('hex').slice(0, 24)}`;
+  const assetId = `cast_${createHash('sha256').update(JSON.stringify([projectId, name, attempt])).digest('hex').slice(0, 24)}`;
   try {
     await prisma.characterReferenceAsset.create({
       data: {
         id: assetId,
-        projectId: project.id,
+        projectId,
         userId: input.userId,
         characterName: name,
         status: 'GENERATING',
@@ -209,7 +232,7 @@ export async function makeCastPicture(
     charged = true;
     const media = await (deps.generate ?? generateStill)(
       { kind: 'IMAGE', sceneId: 'cast', prompt, negativePrompt: NEGATIVE_PROMPT, aspectRatio: '3:4' },
-      project.id,
+      projectId,
       assetId,
     );
     const saved = await prisma.characterReferenceAsset.updateMany({
@@ -222,7 +245,7 @@ export async function makeCastPicture(
       .catch(() => undefined);
     return { assetId, url: media.assetUrl, creditsUsed };
   } catch (error) {
-    console.error(`[creative.cast] failed project=${project.id} asset=${assetId}`, error);
+    console.error(`[creative.cast] failed project=${projectId} asset=${assetId}`, error);
     const rejected = error instanceof CreativeError && error.code === 'CONTENT_REJECTED';
     const message = rejected ? error.message : NOT_MADE;
     await failPicture(prisma, input.userId, assetId, message).catch((failure) =>
@@ -242,7 +265,7 @@ export async function approveCastPicture(
   const project = await loadProject(prisma, input.projectId, input.userId);
   if (project.status === 'GENERATING') throw new CreativeError('CAST_BUSY', 'The cast cannot change while the film is being made.');
   const picture = await prisma.characterReferenceAsset.findFirst({
-    where: { id: input.assetId, projectId: project.id, characterId: null, status: 'READY', assetUrl: { not: null } },
+    where: { id: input.assetId, projectId: project.id, characterId: null, castMemberId: null, status: 'READY', assetUrl: { not: null } },
     select: { id: true, characterName: true, properties: true },
   });
   if (!picture?.characterName) throw new CreativeError('CAST_INVALID', 'That picture is not ready to approve.');
@@ -251,6 +274,7 @@ export async function approveCastPicture(
   const description = descriptionOf(picture.properties);
   const current = project.characters.find((character) => character.name?.trim() === name);
   const writes: Prisma.PrismaPromise<unknown>[] = [
+    removeCasting(prisma, project.id, name),
     prisma.characterReferenceAsset.updateMany({
       where: { projectId: project.id, characterId: null, characterName: name, id: { not: picture.id } },
       data: { approvedAt: null },
@@ -281,8 +305,18 @@ export async function undoCastApproval(
   const project = await loadProject(prisma, input.projectId, input.userId);
   if (project.status === 'GENERATING') throw new CreativeError('CAST_BUSY', 'The cast cannot change while the film is being made.');
   const { name } = memberOf(project, input.name);
-  await prisma.characterReferenceAsset.updateMany({
-    where: { projectId: project.id, characterId: null, characterName: name },
-    data: { approvedAt: null },
+  await prisma.$transaction([
+    removeCasting(prisma, project.id, name),
+    prisma.characterReferenceAsset.updateMany({
+      where: { projectId: project.id, characterId: null, characterName: name },
+      data: { approvedAt: null },
+    }),
+  ]);
+}
+
+/** Someone cast from the library is either in the role or gone from the project, never left as a spare picture. */
+export function removeCasting(prisma: PrismaClient, projectId: string, name: string) {
+  return prisma.characterReferenceAsset.deleteMany({
+    where: { projectId, characterId: null, castMemberId: { not: null }, characterName: name },
   });
 }

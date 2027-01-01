@@ -25,7 +25,7 @@ describe('proof 2: the resolver sees a characterName-matched row with no charact
     expect(urls).toEqual(['https://cdn/keeper.png', 'https://cdn/bird.png']);
     const where = (findMany.mock.calls[0] as unknown as [{ where: { AND: unknown[] } }])[0].where;
     // the bridge itself: a relation-only match would never see a creative-owned row
-    expect(where.AND[1]).toEqual({
+    expect(where.AND).toContainEqual({
       OR: [
         { character: { name: { in: ['Lighthouse Keeper', 'Lost Bird'] } } },
         { characterName: { in: ['Lighthouse Keeper', 'Lost Bird'] } },

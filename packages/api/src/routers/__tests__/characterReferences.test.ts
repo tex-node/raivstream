@@ -24,6 +24,8 @@ import { storyRouter, resolveSceneApprovedReferences, characterReferencePrompt }
 import { deductCredits } from '../../lib/credits';
 import { applyMasterVisualBible } from '../../lib/visualBible';
 
+const PRIVATE_PHOTO = 'raiv-private:///generation-pictures/u1/me.jpg';
+
 function makePrisma() {
   const char = {
     id: 'ch1', projectId: 'p1', name: 'Ada', role: 'hero', species: 'human',
@@ -53,6 +55,7 @@ function makePrisma() {
         return row ?? { id: where.id, ...data };
       }),
       updateMany: vi.fn(async () => ({ count: 0 })),
+      deleteMany: vi.fn(async () => ({ count: 0 })),
       findFirst: vi.fn(async ({ where }: { where: { id: string; characterId: string; projectId: string } }) =>
         where.id === 'ref-1' && where.characterId === 'ch1' && where.projectId === 'p1'
           ? { id: where.id, category: mockAssetCategory }
@@ -197,9 +200,28 @@ describe('listCharacterReferences', () => {
     expect(res.references[0]).toMatchObject({ isApproved: true, isLatest: true });
     expect(res.references[0]).not.toHaveProperty('prompt');
   });
+
+  it('never shows a real person\'s photo on the kids site', async () => {
+    const prisma = makePrisma();
+    prisma.__refs.push({ id: 'photo', characterId: 'ch1', status: 'READY', assetUrl: PRIVATE_PHOTO, createdAt: new Date() });
+    const caller = (isR16: boolean) => storyRouter.createCaller({ ...(ctx(prisma) as object), isR16 } as never);
+    expect((await caller(true).listCharacterReferences({ characterId: 'ch1' })).references).toEqual([]);
+    const { references } = await caller(false).listCharacterReferences({ characterId: 'ch1' });
+    expect(references).toHaveLength(1);
+    expect(references[0]!.assetUrl).not.toBe(PRIVATE_PHOTO);
+  });
 });
 
 describe('continuity', () => {
+  it('keeps a real person\'s photo out of the prompt text, without calling the character a draft', async () => {
+    const res = await resolveSceneApprovedReferences(
+      { prisma: { characterReferenceAsset: { findMany: async () => [{ id: 'r1', assetUrl: PRIVATE_PHOTO }] } } },
+      { characters: ['Ada'] },
+      [{ name: 'Ada', approvedReferenceAssetId: 'r1' }],
+    );
+    expect(res).toEqual({ approvedReferences: {}, hasDraftReferences: false });
+  });
+
   it('resolveSceneApprovedReferences: approved READY anchor + draft flag for the rest', async () => {
     const prisma = { characterReferenceAsset: { findMany: async () => [{ id: 'r1', assetUrl: 'https://cdn.test/r1.png' }] } };
     const res = await resolveSceneApprovedReferences(

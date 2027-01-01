@@ -38,12 +38,12 @@ export function MyAvatar({
   const clearErrors = () => { save.reset(); remove.reset(); removeAll.reset(); };
 
   const deleteOne = (avatar: { id: string; pictureRef: string }) => {
-    if (!window.confirm('Delete this photo from Raivstream? This cannot be undone. Finished videos are not deleted.')) return;
+    if (!window.confirm('Delete this photo from Raivstream? You are also removed from My cast and from any film or story role played by this photo. This cannot be undone. Finished videos are not deleted.')) return;
     clearErrors();
     remove.mutate({ id: avatar.id }, { onSuccess: () => { if (value === avatar.pictureRef) onChange(''); } });
   };
   const deleteAll = () => {
-    if (!window.confirm('Delete every photo and recording you uploaded for Avatar and AI Studio? This cannot be undone. Finished videos and pictures added to a New film are not deleted.')) return;
+    if (!window.confirm('Delete every photo and recording you uploaded for Avatar and AI Studio? Your photos are also removed from My cast and from any film or story role. This cannot be undone. Finished videos and pictures added to a New film are not deleted.')) return;
     clearErrors();
     removeAll.mutate(undefined, {
       onSuccess: () => {

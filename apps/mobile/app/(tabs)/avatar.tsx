@@ -113,7 +113,7 @@ export default function AvatarScreen() {
   const canOfferSave = Boolean(saved.data) && localPicture?.ref === imageUrl && !chosenSaved && savedPhotos.length < (saved.data?.max ?? 0);
 
   const confirmDeletePhoto = (photo: { id: string; pictureRef: string }) =>
-    Alert.alert('Delete this photo?', 'This cannot be undone. Finished videos are not deleted.', [
+    Alert.alert('Delete this photo?', 'You are also removed from My cast and from any film or story role played by this photo. This cannot be undone. Finished videos are not deleted.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -124,7 +124,7 @@ export default function AvatarScreen() {
       },
     ]);
   const confirmDeleteAll = () =>
-    Alert.alert('Delete all your uploads?', 'This deletes every photo and recording you uploaded for Avatar and AI Studio. It cannot be undone. Finished videos and pictures added to a New film are not deleted.', [
+    Alert.alert('Delete all your uploads?', 'This deletes every photo and recording you uploaded for Avatar and AI Studio. Your photos are also removed from My cast and from any film or story role. It cannot be undone. Finished videos and pictures added to a New film are not deleted.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete all',

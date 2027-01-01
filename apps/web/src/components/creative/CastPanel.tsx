@@ -1,12 +1,14 @@
 'use client';
 
 import { useState } from 'react';
+import { CastPicker } from '@/components/cast/CastPicker';
+import { SaveToCast } from '@/components/cast/SaveToCast';
 import { trpc } from '@/lib/trpc';
 
 type Member = {
   name: string;
   description: string;
-  approved: { url: string; fromElsewhere: boolean } | null;
+  approved: { id: string; url: string | null; fromElsewhere: boolean; fromLibrary: boolean } | null;
   making: boolean;
   error: string | null;
   pictures: Array<{ id: string; url: string; approved: boolean }>;
@@ -22,8 +24,12 @@ export function useCast(projectId: string) {
     {
       enabled: Boolean(projectId),
       retry: false,
-      refetchInterval: (query) =>
-        (query.state.data as { members: Member[] } | undefined)?.members.some((member) => member.making) ? 5000 : false,
+      refetchInterval: (query) => {
+        const members = (query.state.data as { members: Member[] } | undefined)?.members ?? [];
+        if (members.some((member) => member.making)) return 5000;
+        // A photo of a real person is shown through a link that lasts 10 minutes.
+        return members.some((member) => member.approved?.fromLibrary) ? 8 * 60_000 : false;
+      },
     },
   );
 }
@@ -33,17 +39,20 @@ function CastCard({ projectId, member, price, locked }: { projectId: string; mem
   const refresh = () => Promise.all([
     utils.creative.cast.list.invalidate({ projectId }),
     utils.creative.project.get.invalidate({ projectId }),
+    // The number of cast pictures is part of the film's price.
+    utils.creative.production.invalidate(),
   ]);
   const make = trpc.creative.cast.makePicture.useMutation({ onSettled: refresh });
   const approve = trpc.creative.cast.approve.useMutation({ onSettled: refresh });
   const undo = trpc.creative.cast.undoApproval.useMutation({ onSettled: refresh });
+  const cast = trpc.creative.cast.library.castInFilm.useMutation({ onSettled: refresh, onSuccess: () => setDraft(null) });
   const [draft, setDraft] = useState<string | null>(null);
 
   const making = make.isPending || member.making;
-  const deciding = approve.isPending || undo.isPending;
+  const deciding = approve.isPending || undo.isPending || cast.isPending;
   const description = draft ?? member.description;
   const waiting = member.pictures.filter((picture) => !picture.approved);
-  const error = make.error?.message ?? approve.error?.message ?? undo.error?.message ?? member.error;
+  const error = make.error?.message ?? approve.error?.message ?? undo.error?.message ?? cast.error?.message ?? member.error;
 
   return (
     <article className="rounded-xl border border-[rgba(233,233,237,0.1)] bg-[rgba(233,233,237,0.03)] p-4">
@@ -57,15 +66,21 @@ function CastCard({ projectId, member, price, locked }: { projectId: string; mem
       <ul className="mt-3 flex flex-wrap gap-3">
         {member.approved && (
           <li className="w-28 sm:w-32">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={member.approved.url} alt={`${member.name}, approved`} className="aspect-[3/4] w-full rounded-lg border-2 border-[var(--noc-blue)] object-cover" />
+            {member.approved.url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={member.approved.url} alt={`${member.name}, approved`} className="aspect-[3/4] w-full rounded-lg border-2 border-[var(--noc-blue)] object-cover" />
+            ) : (
+              <p className="flex aspect-[3/4] w-full items-center justify-center rounded-lg border-2 border-[var(--noc-blue)] p-2 text-center text-xs text-[var(--noc-t4)]">Preview not available</p>
+            )}
+            {member.approved.fromLibrary && <p className="mt-2 text-xs text-[var(--noc-t4)]">From My cast</p>}
             {member.approved.fromElsewhere ? (
               <p className="mt-2 text-xs text-[var(--noc-t4)]">Approved in another of your projects</p>
             ) : (
               <button type="button" disabled={deciding || locked} onClick={() => undo.mutate({ projectId, name: member.name })} className={`mt-2 w-full ${quietButton}`}>
-                Undo approval
+                {member.approved.fromLibrary ? 'Take out of this role' : 'Undo approval'}
               </button>
             )}
+            {!member.approved.fromLibrary && <SaveToCast key={member.approved.id} assetId={member.approved.id} className={`mt-2 w-full ${quietButton}`} />}
           </li>
         )}
         {waiting.map((picture, index) => (
@@ -109,6 +124,7 @@ function CastCard({ projectId, member, price, locked }: { projectId: string; mem
       >
         {making ? 'Making…' : `${member.pictures.length > 0 || member.approved ? 'Make another picture' : 'Make a picture'}${price === null ? '' : ` · ${price.toLocaleString()} credits`}`}
       </button>
+      <CastPicker role={member.name} disabled={making || deciding || locked} onPick={(memberId) => cast.mutate({ projectId, name: member.name, memberId })} className={`mt-2 ${quietButton}`} />
       {error && !making && <p role="alert" className="mt-2 text-sm text-[#e35d5d]">{error}</p>}
     </article>
   );
