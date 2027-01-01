@@ -115,15 +115,27 @@ export const creativeProductionRouter = router({
       }
     }),
 
+  /** What adding narration and music will charge, shown on the buttons before either is bought. */
+  longFilmExtras: creativeProcedure
+    .input(z.object({ projectId: z.string() }))
+    .query(async ({ ctx, input }) => {
+      try {
+        return await productionPlanService.longFilmExtras(ctx.prisma, { projectId: input.projectId, userId: ctx.user.id });
+      } catch (error) {
+        if (error instanceof TRPCError) throw error;
+        throw toTrpcError(error, 'The price could not be worked out.');
+      }
+    }),
+
   /**
    * Narrate a long film (10.1). Synthesizes each scene's narration paragraph once, stores the audio and records the URL in
    * the plan so the assembler muxes it. Idempotent: scenes that already have narration are skipped.
    */
   narrateLongFilm: creativeProcedure
-    .input(z.object({ projectId: z.string() }))
+    .input(z.object({ projectId: z.string(), maxCredits: z.number().int().min(0) }))
     .mutation(async ({ ctx, input }) => {
       try {
-        return await productionPlanService.narrateLongFilm(ctx.prisma, { projectId: input.projectId, userId: ctx.user.id });
+        return await productionPlanService.narrateLongFilm(ctx.prisma, { projectId: input.projectId, userId: ctx.user.id, maxCredits: input.maxCredits });
       } catch (error) {
         if (error instanceof TRPCError) throw error;
         throw toTrpcError(error, 'Narration could not be generated.');
@@ -134,10 +146,10 @@ export const creativeProductionRouter = router({
    * Score a long film (2026-12-14): one instrumental track, charged once, muxed under the film at assembly.
    */
   scoreLongFilm: creativeProcedure
-    .input(z.object({ projectId: z.string() }))
+    .input(z.object({ projectId: z.string(), maxCredits: z.number().int().min(0) }))
     .mutation(async ({ ctx, input }) => {
       try {
-        return await productionPlanService.scoreLongFilm(ctx.prisma, { projectId: input.projectId, userId: ctx.user.id });
+        return await productionPlanService.scoreLongFilm(ctx.prisma, { projectId: input.projectId, userId: ctx.user.id, maxCredits: input.maxCredits });
       } catch (error) {
         if (error instanceof TRPCError) throw error;
         throw toTrpcError(error, 'The score could not be generated.');

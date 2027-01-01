@@ -93,6 +93,23 @@ export type PlanResult =
   | { ok: true; plan: CreativeProductionPlanState; preview: PreviewState }
   | { ok: false; code: 'READINESS_REQUIRED'; need: string; contextType: string; question: string };
 
+/** Scene ids (SCENE_01…) repeat in every film, so a narration charge is identified by film and scene. */
+export function narrationChargeId(projectId: string, sceneId: string): string {
+  return `${projectId}:${sceneId}`;
+}
+
+/** What the optional extras on a long film will charge. `credits` is null when the extra cannot be bought right now. */
+export interface LongFilmExtras {
+  planned: boolean;
+  narration: { scenes: number; credits: number | null; done: boolean };
+  music: { credits: number | null; done: boolean };
+}
+
+function assertPriceStands(credits: number | null, maxCredits: number | undefined): void {
+  if (maxCredits === undefined || credits === null || credits <= maxCredits) return;
+  throw new CreativeError('PRICE_CHANGED', `The price is now ${credits} credits, not ${maxCredits}. Nothing was charged. Check the new price and try again.`);
+}
+
 export class ProductionPlanService {
   /**
    * Primary readiness gate for plan(). Returns a structured requirement instead
@@ -503,6 +520,47 @@ export class ProductionPlanService {
   }
 
   /**
+   * The price of narration and music for the stored plan, shown before either is bought. Charges are replay-safe, so a scene
+   * or track that was already paid for costs nothing again and is left out of the price.
+   */
+  async longFilmExtras(prisma: PrismaClient, input: { projectId: string; userId: string }): Promise<LongFilmExtras> {
+    const project = await prisma.creativeProject.findFirst({
+      where: { id: input.projectId, userId: input.userId },
+      include: { productionPlan: true },
+    });
+    if (!project) throw new CreativeError('PROJECT_NOT_FOUND', 'Creative project not found.');
+    const plan = project.productionPlan?.plan as unknown as CreativeProductionPlanState | undefined;
+    if (!plan) return { planned: false, narration: { scenes: 0, credits: null, done: false }, music: { credits: null, done: false } };
+
+    const pending = scenesNeedingNarration(plan);
+    const sceneKeys = pending.map((sceneId) => creditKeys.narration.charge(CREATIVE_NARRATION_FEATURE_KEY, narrationChargeId(input.projectId, sceneId)));
+    const musicKey = creditKeys.music.charge(STORY_AUDIO_GENERATION_FEATURE_KEY, input.projectId);
+    const [narrationRate, musicRate, paidRows] = await Promise.all([
+      resolveFeatureCreditRate(prisma, CREATIVE_NARRATION_FEATURE_KEY),
+      resolveFeatureCreditRate(prisma, STORY_AUDIO_GENERATION_FEATURE_KEY),
+      prisma.creditTransaction.findMany({
+        where: { userId: input.userId, idempotencyKey: { in: [...sceneKeys, musicKey] } },
+        select: { idempotencyKey: true },
+      }),
+    ]);
+    const paid = new Set(paidRows.map((row) => row.idempotencyKey));
+    const musicAvailable = musicRate.configured && isLyriaMusicEnabled() && Boolean(geminiApiKey());
+
+    return {
+      planned: true,
+      narration: {
+        scenes: pending.length,
+        credits: narrationRate.configured ? sceneKeys.filter((key) => !paid.has(key)).length * narrationRate.cost : null,
+        done: pending.length === 0 && plan.scenes.some((scene) => Boolean(scene.narrationUrl)),
+      },
+      music: {
+        credits: musicAvailable ? (paid.has(musicKey) ? 0 : musicRate.cost) : null,
+        done: Boolean(plan.scoreUrl),
+      },
+    };
+  }
+
+  /**
    * Narrate a long film (10.1 narration, 2026-12-13).
    *
    * The planner writes a `narration` paragraph per scene and the assembler already muxes a per-scene `audioUrl`; this fills
@@ -514,7 +572,8 @@ export class ProductionPlanService {
    */
   async narrateLongFilm(
     prisma: PrismaClient,
-    input: { projectId: string; userId: string },
+    /** `maxCredits` is the price the creator was shown; a higher one is refused before anything is charged. */
+    input: { projectId: string; userId: string; maxCredits?: number },
     deps: {
       synthesize?: typeof synthesizeSpeech;
       upload?: (buffer: Buffer, key: string, contentType: string) => Promise<string | null>;
@@ -543,6 +602,9 @@ export class ProductionPlanService {
     if (!rate.configured) {
       throw new CreativeError('RATE_MISSING', 'Narration has no active credit rate (creative:narration). Configure it before narrating.');
     }
+    if (input.maxCredits !== undefined) {
+      assertPriceStands((await this.longFilmExtras(prisma, input)).narration.credits, input.maxCredits);
+    }
     const charge =
       deps.charge ??
       ((sceneId: string) =>
@@ -552,7 +614,8 @@ export class ProductionPlanService {
           CREATIVE_NARRATION_FEATURE_KEY,
           sceneId,
           `Long-film narration — ${sceneId}`,
-          creditKeys.narration.charge(CREATIVE_NARRATION_FEATURE_KEY, sceneId),
+          creditKeys.narration.charge(CREATIVE_NARRATION_FEATURE_KEY, narrationChargeId(input.projectId, sceneId)),
+          { amountCredits: rate.cost },
         ));
     const refund =
       deps.refund ??
@@ -564,7 +627,7 @@ export class ProductionPlanService {
           CREATIVE_NARRATION_FEATURE_KEY,
           sceneId,
           `Long-film narration refund — ${sceneId}`,
-          creditKeys.narration.refund(CREATIVE_NARRATION_FEATURE_KEY, sceneId),
+          creditKeys.narration.refund(CREATIVE_NARRATION_FEATURE_KEY, narrationChargeId(input.projectId, sceneId)),
         ));
 
     const doSynthesize = deps.synthesize ?? synthesizeSpeech;
@@ -608,7 +671,8 @@ export class ProductionPlanService {
    */
   async scoreLongFilm(
     prisma: PrismaClient,
-    input: { projectId: string; userId: string },
+    /** `maxCredits` is the price the creator was shown; a higher one is refused before anything is charged. */
+    input: { projectId: string; userId: string; maxCredits?: number },
     deps: {
       generate?: (input: { prompt: string }) => Promise<{ audio: Buffer; mimeType: string }>;
       upload?: (buffer: Buffer, key: string, contentType: string) => Promise<string | null>;
@@ -634,6 +698,9 @@ export class ProductionPlanService {
     if (!rate.configured) {
       throw new CreativeError('RATE_MISSING', 'Music has no active credit rate (story:audio_generation). Configure it before scoring.');
     }
+    if (input.maxCredits !== undefined) {
+      assertPriceStands((await this.longFilmExtras(prisma, input)).music.credits, input.maxCredits);
+    }
     const charge = deps.charge ?? (() => deductCredits(
       prisma,
       input.userId,
@@ -641,6 +708,7 @@ export class ProductionPlanService {
       input.projectId,
       `Long-film score — ${input.projectId}`,
       creditKeys.music.charge(STORY_AUDIO_GENERATION_FEATURE_KEY, input.projectId),
+      { amountCredits: rate.cost },
     ));
     const refund = deps.refund ?? ((amount: number) => refundCredits(
       prisma,
