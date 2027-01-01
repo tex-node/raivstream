@@ -38,6 +38,11 @@ export const creditKeys = {
     charge: (assetId: string) => build('scene_img', 'charge', [assetId]),
     refund: (assetId: string) => build('scene_img', 'refund', [assetId]),
   },
+  /** One New film cast picture per CharacterReferenceAsset. */
+  castPicture: {
+    charge: (assetId: string) => build('cast_pic', 'charge', [assetId]),
+    refund: (assetId: string) => build('cast_pic', 'refund', [assetId]),
+  },
   /** One clip per scene VIDEO StorySceneAsset. */
   sceneVideo: {
     charge: (assetId: string) => build('scene_vid', 'charge', [assetId]),

@@ -77,146 +77,88 @@ async function ownedReferences(prisma: PrismaClient, userId: string): Promise<Pr
   };
 }
 
+/** The named characters, once each. Production follows at most four pictures, so only those need one. */
+export function castOf(characters: CreativeCharacterRef[]): { pictured: CreativeCharacterRef[]; wordsOnly: CreativeCharacterRef[] } {
+  const byName = new Map<string, CreativeCharacterRef>();
+  for (const character of characters) {
+    const name = typeof character?.name === 'string' ? character.name.trim() : '';
+    if (name && !byName.has(name)) byName.set(name, { ...character, name });
+  }
+  const cast = [...byName.values()];
+  return { pictured: cast.slice(0, MAX_REFERENCES), wordsOnly: cast.slice(MAX_REFERENCES) };
+}
+
+export interface FoundReference {
+  id: string;
+  url: string;
+  projectId: string;
+  approved: boolean;
+}
+
 /**
- * Resolve the owner's reference images for the given character names from the story store.
+ * The one picture to use for each name, from the owner's own stories and films.
  *
- * Fails open: no approved references means an empty list, which routes the still to
- * text-to-image rather than blocking production. A scene with no character must still
- * generate — the alternative is a creative pipeline that cannot render an establishing
- * shot.
+ * Order: approved in this film, approved elsewhere, then the newest unapproved one. The Cast step shows
+ * this same choice, so what a creator approves is what production follows.
+ *
+ * A creative project cannot own a StoryCharacterMemory, so its rows carry only `characterName` and their
+ * own `approvedAt`; a story's approval is recorded on the character. Both are matched.
+ */
+export async function findReferences(
+  prisma: PrismaClient,
+  input: { userId: string; projectId?: string; names: string[] },
+): Promise<Map<string, FoundReference>> {
+  const rows = await prisma.characterReferenceAsset.findMany({
+    where: {
+      assetUrl: { not: null },
+      status: 'READY',
+      AND: [
+        await ownedReferences(prisma, input.userId),
+        { OR: [{ character: { name: { in: input.names } } }, { characterName: { in: input.names } }] },
+      ],
+    },
+    orderBy: { createdAt: 'desc' },
+    select: {
+      id: true,
+      assetUrl: true,
+      projectId: true,
+      characterName: true,
+      approvedAt: true,
+      character: { select: { name: true, approvedReferenceAssetId: true } },
+    },
+  });
+
+  const best = new Map<string, { rank: number; reference: FoundReference }>();
+  for (const row of rows) {
+    const name = row.character?.name ?? row.characterName;
+    if (!name || !row.assetUrl) continue;
+    const approved = row.character ? row.character.approvedReferenceAssetId === row.id : Boolean(row.approvedAt);
+    const rank = (approved ? 0 : 2) + (row.projectId === input.projectId ? 0 : 1);
+    const current = best.get(name);
+    // Rows are newest first, so an equal rank keeps the newer picture.
+    if (!current || rank < current.rank) {
+      best.set(name, { rank, reference: { id: row.id, url: row.assetUrl, projectId: row.projectId, approved } });
+    }
+  }
+  return new Map([...best].map(([name, entry]) => [name, entry.reference]));
+}
+
+/**
+ * Reference images for a scene's characters, one each and in the characters' order.
+ *
+ * Fails open: no picture means an empty list, which routes the still to text-to-image. A scene with no
+ * character must still generate.
  */
 export async function resolveCreativeReferences(
   prisma: PrismaClient,
   userId: string,
   characters: CreativeCharacterRef[],
+  projectId?: string,
 ): Promise<string[]> {
-  const names = characters.map((character) => character.name?.trim()).filter((name): name is string => Boolean(name));
+  const names = castOf(characters).pictured.map((character) => character.name);
   if (names.length === 0) return [];
-
-  // READY only: the enum is PENDING | GENERATING | READY | FAILED - there is no
-  // APPROVED state, which the first version of this file wrongly assumed. The cast to
-  // `never` below bypasses Prisma's enum typing, so the compiler could not catch it and
-  // the production DB would have rejected the value at runtime.
-  //
-  // TWO BRANCHES, and the second is the bridge: a creative project cannot own a
-  // StoryCharacterMemory, so its rows carry `characterId = null` and only `characterName`.
-  // Matching on the relation alone - which is what shipped first - could never see them.
-  const wanted = names.slice(0, MAX_REFERENCES);
-  const rows = await (prisma as never as {
-    characterReferenceAsset: {
-      findMany: (args: unknown) => Promise<Array<{ assetUrl: string | null }>>;
-    };
-  }).characterReferenceAsset.findMany({
-    where: {
-      assetUrl: { not: null },
-      status: 'READY',
-      AND: [
-        await ownedReferences(prisma, userId),
-        { OR: [{ character: { name: { in: wanted } } }, { characterName: { in: wanted } }] },
-      ],
-    },
-    orderBy: { createdAt: 'desc' },
-    select: { assetUrl: true },
-  });
-
-  // De-duplicated by URL, so a row that matched BOTH branches is counted once.
-  const urls: string[] = [];
-  for (const row of rows) {
-    if (typeof row.assetUrl === 'string' && row.assetUrl.length > 0 && !urls.includes(row.assetUrl)) urls.push(row.assetUrl);
-    if (urls.length >= MAX_REFERENCES) break;
-  }
-  return urls;
-}
-
-export interface CastReferenceResult {
-  created: Array<{ name: string; assetId: string }>;
-  skipped: Array<{ name: string; reason: 'already_ready' }>;
-}
-
-/**
- * Cast stage: one READY reference per derived character.
- *
- * Reuses the story path's shape rather than writing a second generation call: the row is
- * created first (so a retry is idempotent against the row), the prompt comes from the
- * same `characterReferencePrompt` composition, and the provider is the same FLUX2 call.
- *
- * A name that already has a READY reference is SKIPPED - a reused character must not get a
- * second reference, and regenerating one would silently change the identity a previous
- * production was conditioned on.
- */
-export async function castReferences(
-  prisma: PrismaClient,
-  input: {
-    projectId: string;
-    characters: CreativeCharacterRef[];
-    generate: (args: { prompt: string; negativePrompt: string }) => Promise<string>;
-  },
-): Promise<CastReferenceResult> {
-  const result: CastReferenceResult = { created: [], skipped: [] };
-
-  for (const character of input.characters.slice(0, MAX_REFERENCES)) {
-    const name = character.name?.trim();
-    if (!name) continue;
-
-    // SCOPE THE SKIP TO THIS PROJECT (fixed 2026-11-03).
-    //
-    // This lookup used to be global: `status: READY AND (characterName = name OR character.name
-    // = name)` with no projectId. A character name shared across projects therefore matched a
-    // reference owned by ANOTHER project, the create was skipped as `already_ready`, and this
-    // project ended with zero references - created=0 while every precondition was satisfied.
-    // Ten projects were blocked by that one missing filter.
-    const existing = await (prisma as never as {
-      characterReferenceAsset: {
-        findFirst: (args: unknown) => Promise<{ id: string } | null>;
-      };
-    }).characterReferenceAsset.findFirst({
-      where: {
-        projectId: input.projectId,
-        status: 'READY',
-        assetUrl: { not: null },
-        OR: [{ characterName: name }, { character: { name } }],
-      },
-      select: { id: true },
-    });
-    if (existing) {
-      result.skipped.push({ name, reason: 'already_ready' });
-      continue;
-    }
-
-    const prompt = character.visualDescription?.trim()
-      ? `${character.name}: ${character.visualDescription.trim()}`
-      : `${character.name}, character reference sheet`;
-    const negativePrompt = 'multiple people, crowd, text, watermark, extra limbs, deformed hands, scene background';
-
-    const row = await (prisma as never as {
-      characterReferenceAsset: {
-        create: (args: unknown) => Promise<{ id: string }>;
-        update: (args: unknown) => Promise<unknown>;
-      };
-    }).characterReferenceAsset.create({
-      data: {
-        projectId: input.projectId,
-        characterName: name,
-        status: 'PENDING',
-        prompt,
-        negativePrompt,
-        providerModel: 'FLUX2',
-        isLatest: true,
-      },
-    });
-
-    const assetUrl = await input.generate({ prompt, negativePrompt });
-    await (prisma as never as {
-      characterReferenceAsset: { update: (args: unknown) => Promise<unknown> };
-    }).characterReferenceAsset.update({
-      where: { id: row.id },
-      data: { status: 'READY', assetUrl, approvedReferenceAssetId: undefined },
-    });
-
-    result.created.push({ name, assetId: row.id });
-  }
-
-  return result;
+  const found = await findReferences(prisma, { userId, projectId, names });
+  return names.flatMap((name) => found.get(name)?.url ?? []);
 }
 
 /**
@@ -230,7 +172,7 @@ export async function assertCastApproved(
   prisma: PrismaClient,
   input: { projectId: string; userId: string; characters: CreativeCharacterRef[] },
 ): Promise<void> {
-  const names = input.characters.map((character) => character.name?.trim()).filter((name): name is string => Boolean(name));
+  const names = castOf(input.characters).pictured.map((character) => character.name);
   // Logged on BOTH paths: a refusal-only log cannot distinguish "the gate never ran"
   // from "it ran and passed", which is exactly the ambiguity that cost two sessions.
   if (names.length === 0) {
@@ -238,35 +180,8 @@ export async function assertCastApproved(
     return;
   }
 
-  // NO `as never` CAST HERE. The previous version cast the client to `unknown`, which is
-  // how `approvedReferenceAssetId` on an asset survived three sessions of review: the
-  // compiler could not see the where clause, and the mock could not disagree with it.
-  // Typed, the invalid field is a compile error rather than a Prisma stack in production.
-  const approved = await prisma.characterReferenceAsset.findMany({
-    where: {
-      status: 'READY',
-      assetUrl: { not: null },
-      AND: [
-        await ownedReferences(prisma, input.userId),
-        {
-          OR: [
-            // Creative-owned: approval recorded on the asset itself.
-            { approvedAt: { not: null }, characterName: { in: names } },
-            // Story-owned: approval recorded on the character, unchanged behaviour.
-            { character: { name: { in: names }, approvedReferenceAssetId: { not: null } } },
-          ],
-        },
-      ],
-    },
-    select: { characterName: true, character: { select: { name: true } } },
-  });
-
-  const approvedNames = new Set(
-    approved
-      .map((row) => (row.characterName ?? row.character?.name ?? '').toLowerCase())
-      .filter(Boolean),
-  );
-  const missing = names.filter((name) => !approvedNames.has(name.toLowerCase()));
+  const found = await findReferences(prisma, { userId: input.userId, projectId: input.projectId, names });
+  const missing = names.filter((name) => !found.get(name)?.approved);
   if (missing.length > 0) {
     console.info(
       `[creative.gate] projectId=${input.projectId} reached=true castCharacters=${names.length} approved=false refusing=true missing=${missing.join(',')}`,

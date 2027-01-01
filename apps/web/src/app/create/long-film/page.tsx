@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import { CastPanel, useCast } from '@/components/creative/CastPanel';
+import { productionStartError } from '@/components/creative/errorMessages';
 import { trpc } from '@/lib/trpc';
 
 /**
@@ -24,6 +26,8 @@ export default function LongFilmPage() {
   const start = trpc.creative.production.startLongFilm.useMutation();
   const narrate = trpc.creative.production.narrateLongFilm.useMutation();
   const score = trpc.creative.production.scoreLongFilm.useMutation();
+  const cast = useCast(projectId);
+  const castReady = cast.data?.ready === true;
   const [confirming, setConfirming] = useState(false);
   const plan = trpc.creative.production.longFilmPlan.useQuery(
     { projectId, targetSeconds },
@@ -106,11 +110,13 @@ export default function LongFilmPage() {
             </ul>
           </div>
 
+          <CastPanel key={projectId} projectId={projectId} />
+
           <div className="grid gap-3 rounded-xl bg-[var(--noc-card)] p-4">
             <div className="flex flex-wrap items-center gap-3">
               <button
                 onClick={() => setConfirming(true)}
-                disabled={!projectId || start.isPending || Boolean(start.data)}
+                disabled={!projectId || !castReady || start.isPending || Boolean(start.data)}
                 className="rounded-xl bg-[var(--noc-blue)] px-5 py-3 font-black text-white disabled:opacity-40"
               >
                 {start.isPending ? 'Starting…' : start.data ? 'Production started' : 'Start production'}
@@ -142,13 +148,17 @@ export default function LongFilmPage() {
               {score.error && <p className="text-sm font-bold text-red-400">{score.error.message}</p>}
             </div>
 
+            {cast.data && !castReady && !start.data && (
+              <p className="text-sm font-bold text-[var(--noc-t3)]">Approve a picture for everyone in the cast, then production can start.</p>
+            )}
+
             {confirming && !start.data && (
               <div className="rounded-xl bg-amber-500/10 p-3">
                 <p className="text-sm font-bold text-amber-300">
                   Start a {Math.round(targetSeconds / 60)}-minute film for about ₦{plan.data.estimatedNaira.toLocaleString()}? Scenes are charged as they generate, and the run is capped at {plan.data.creditCeiling.toLocaleString()} credits.
                 </p>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  <button onClick={() => start.mutate({ projectId, targetSeconds })} disabled={start.isPending} className="rounded-lg bg-amber-400 px-3 py-1 text-xs font-black text-[#172033] disabled:opacity-50">Start production</button>
+                  <button onClick={() => start.mutate({ projectId, targetSeconds })} disabled={start.isPending || !castReady} className="rounded-lg bg-amber-400 px-3 py-1 text-xs font-black text-[#172033] disabled:opacity-50">Start production</button>
                   <button onClick={() => setConfirming(false)} className="rounded-lg border border-[var(--noc-hairline)] px-3 py-1 text-xs font-black text-[var(--noc-t2)]">Cancel</button>
                 </div>
               </div>
@@ -159,7 +169,7 @@ export default function LongFilmPage() {
                 {start.data.started ? 'Queued' : 'Already running'} · {start.data.sceneCount} scenes in {start.data.chapters.length} chapters · ₦{start.data.estimatedNaira.toLocaleString()} · ceiling {start.data.creditCeiling.toLocaleString()} credits. Watch it on the project page.
               </p>
             )}
-            {start.error && <p className="text-sm font-bold text-red-400">{start.error.message}</p>}
+            {start.error && <p className="text-sm font-bold text-red-400">{productionStartError(start.error.message)}</p>}
             {narrate.error && <p className="text-sm font-bold text-red-400">{narrate.error.message}</p>}
           </div>
 

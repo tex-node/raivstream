@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useUser } from '@/lib/auth';
 import { trpc } from '@/lib/trpc';
+import { productionStartError } from './errorMessages';
 
 type Finding = {
   id: string;
@@ -156,6 +157,7 @@ export function ReviewPanel({ projectId }: { projectId: string }) {
                           {produce.isPending ? 'Starting…' : `Regenerate ${applied.affectedSceneIds.length} affected scene${applied.affectedSceneIds.length === 1 ? '' : 's'}`}
                         </button>
                       )}
+                      {applied && produce.error && <p role="alert" className="mt-1 text-xs text-[#e35d5d]">{productionStartError(produce.error.message)}</p>}
                     </div>
                   )}
 

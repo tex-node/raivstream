@@ -103,13 +103,14 @@ describe('reference resolution fails open', () => {
   const prismaWith = (rows: Array<{ assetUrl: string | null }>) =>
     ({ creativeProject: { findMany: async () => [] }, characterReferenceAsset: { findMany: async () => rows } }) as never;
 
-  it('returns approved urls, de-duplicated, capped', async () => {
-    const urls = await resolveCreativeReferences(prismaWith([
-      { assetUrl: 'https://cdn/1.png' },
-      { assetUrl: 'https://cdn/1.png' },
-      { assetUrl: 'https://cdn/2.png' },
-    ]), 'u', [{ name: 'Keeper' }]);
-    expect(urls).toEqual(['https://cdn/1.png', 'https://cdn/2.png']);
+  it('gives the newest picture for each character, in the characters\' order', async () => {
+    const row = (characterName: string, assetUrl: string) => ({ characterName, assetUrl });
+    const urls = await resolveCreativeReferences(
+      prismaWith([row('Bird', 'https://cdn/3.png'), row('Keeper', 'https://cdn/2.png'), row('Keeper', 'https://cdn/1.png')]),
+      'u',
+      [{ name: 'Keeper' }, { name: 'Bird' }],
+    );
+    expect(urls).toEqual(['https://cdn/2.png', 'https://cdn/3.png']);
   });
 
   it('no approved references -> empty list, which routes to text-to-image', async () => {

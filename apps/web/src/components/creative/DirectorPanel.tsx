@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { trpc } from '@/lib/trpc';
+import { productionStartError } from './errorMessages';
 import { useEffect, useRef } from 'react';
 import { ReadinessGate, type ReadinessResolution } from '@/components/creative/ReadinessGate';
 import { directorFieldLabel } from './labels';
@@ -278,6 +279,7 @@ export function DirectorPanel({ projectId }: { projectId: string }) {
           >
             {produce.isPending ? 'Starting…' : `Regenerate ${applied.affectedSceneIds.length} affected scene${applied.affectedSceneIds.length === 1 ? '' : 's'}`}
           </button>
+          {produce.error && <p role="alert" className="mt-2 text-sm text-[#e35d5d]">{productionStartError(produce.error.message)}</p>}
         </div>
       )}
 

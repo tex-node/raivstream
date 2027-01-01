@@ -12,6 +12,7 @@ import { CreativeBibleView } from '@/components/creative/CreativeBibleView';
 import { AdvancedDetails } from '@/components/creative/AdvancedDetails';
 import { NextActionCard } from '@/components/creative/NextActionCard';
 import { PlanView } from '@/components/creative/PlanView';
+import { CastPanel } from '@/components/creative/CastPanel';
 import { PreviewPanel } from '@/components/creative/PreviewPanel';
 import { ProductionPanel } from '@/components/creative/ProductionPanel';
 import { ReviewPanel } from '@/components/creative/ReviewPanel';
@@ -166,6 +167,7 @@ export default function CreativeProjectPage() {
         ) : plan ? (
           <>
             <PlanView plan={plan.plan} />
+            <CastPanel projectId={projectId} />
             {project.status === 'PREVIEW' && (
               <PreviewPanel
                 preview={plan.preview}

@@ -24,6 +24,7 @@ const PROJECTS = [
 ];
 
 const filmRow = (projectId: string, assetUrl: string, over: Where = {}) => ({
+  id: 'ref',
   projectId, userId: null, characterName: 'Max', character: null, status: 'READY', approvedAt: new Date(), assetUrl, ...over,
 });
 const storyRow = (owner: string, assetUrl: string) =>
@@ -45,8 +46,8 @@ const max = [{ name: 'Max' }];
 describe('character references stay with their owner', () => {
   it('uses only the owner\'s pictures when two accounts share a character name', async () => {
     const db = database([filmRow('ben-film', 'ben-1'), storyRow('ben', 'ben-2'), filmRow('ada-film', 'ada-1'), storyRow('ada', 'ada-2')]);
-    expect(await resolveCreativeReferences(db, 'ada', max)).toEqual(['ada-1', 'ada-2']);
-    expect(await resolveCreativeReferences(db, 'ben', max)).toEqual(['ben-1', 'ben-2']);
+    expect(await resolveCreativeReferences(db, 'ada', max)).toEqual(['ada-1']);
+    expect(await resolveCreativeReferences(db, 'ben', max)).toEqual(['ben-1']);
   });
 
   it('still reuses a character across the same person\'s projects', async () => {

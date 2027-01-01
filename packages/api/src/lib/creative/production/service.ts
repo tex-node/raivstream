@@ -9,7 +9,7 @@
 
 import type { PrismaClient } from '@raivstream/database';
 import { logStage } from '../stageLog';
-import { assertCastApproved } from './identityBlock';
+import { assertCastApproved, type CreativeCharacterRef } from './identityBlock';
 import { isCreativePreviewEnabled, isCreativeProductionEnabled } from '../featureFlags';
 import { CreativeError } from '../shared/errors';
 import type { CreativeBibleState, CreativeProjectType } from '../shared/types';
@@ -92,6 +92,19 @@ export function sourceReferencesFromBrief(brief: { attachments?: unknown } | nul
 export type PlanResult =
   | { ok: true; plan: CreativeProductionPlanState; preview: PreviewState }
   | { ok: false; code: 'READINESS_REQUIRED'; need: string; contextType: string; question: string };
+
+async function requireApprovedCast(
+  prisma: PrismaClient,
+  project: { id: string; userId: string; bible?: { characters?: unknown } | null },
+): Promise<void> {
+  const characters = Array.isArray(project.bible?.characters) ? (project.bible.characters as CreativeCharacterRef[]) : [];
+  try {
+    await assertCastApproved(prisma, { projectId: project.id, userId: project.userId, characters });
+  } catch (error) {
+    logStage(project.id, 'produce', 'fail', { reason: (error as Error).message.slice(0, 120) });
+    throw new CreativeError('PLAN_NOT_APPROVED', (error as Error).message);
+  }
+}
 
 export class ProductionPlanService {
   /**
@@ -356,18 +369,7 @@ export class ProductionPlanService {
     //
     // The bible comes from the project row - no second query, which is what broke four
     // production stubs the first time this was attempted.
-    const castCharacters = (((project as { bible?: { characters?: unknown } | null }).bible?.characters ?? []) as Array<{
-      name?: string;
-      visualDescription?: string;
-    }>)
-      .filter((character) => Boolean(character?.name))
-      .map((character) => ({ name: character.name as string, visualDescription: character.visualDescription ?? null }));
-    try {
-      await assertCastApproved(prisma, { projectId: input.projectId, userId: input.userId, characters: castCharacters });
-    } catch (error) {
-      logStage(input.projectId, 'produce', 'fail', { reason: (error as Error).message.slice(0, 120) });
-      throw new CreativeError('PLAN_NOT_APPROVED', (error as Error).message);
-    }
+    await requireApprovedCast(prisma, project);
 
     // Debug stop: reach the gate, then stop BEFORE any generation. Used to prove the
     // refusal on a deployed build without spending credits.
@@ -472,6 +474,9 @@ export class ProductionPlanService {
       setting: project.brief?.setting ?? undefined,
     };
     const bible = project.bible as unknown as CreativeBibleState | null;
+
+    // Before the plan is replaced: a refused start must leave the project as it was.
+    await requireApprovedCast(prisma, project);
 
     const film = buildLongFilmPlan({
       projectType: project.projectType,

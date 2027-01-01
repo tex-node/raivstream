@@ -2,7 +2,8 @@
 
 import { useUser } from '@/lib/auth';
 import { trpc } from '@/lib/trpc';
-import { creatorError } from './errorMessages';
+import { useCast } from './CastPanel';
+import { creatorError, productionStartError } from './errorMessages';
 
 type SceneStatus = {
   sceneId: string;
@@ -64,6 +65,9 @@ export function ProductionPanel({ projectId, status }: { projectId: string; stat
     onSuccess: () => utils.creative.project.get.invalidate({ projectId }),
   });
 
+  const cast = useCast(projectId);
+  const castReady = cast.data?.ready === true;
+
   const isProducing = status === 'GENERATING';
   const isReview = status === 'REVIEW';
   const readyToProduce = status === 'APPROVED';
@@ -105,16 +109,16 @@ export function ProductionPanel({ projectId, status }: { projectId: string; stat
     return (
       <section className="rounded-2xl border border-dashed border-[rgba(79,139,214,0.4)] bg-[rgba(79,139,214,0.06)] p-5">
         <p className="text-[10px] font-black uppercase tracking-widest text-[var(--noc-blue)]">Production</p>
-        <p className="mt-1 text-sm text-[var(--noc-t3)]">Everything is planned and approved. Ready to bring it to life.</p>
+        <p className="mt-1 text-sm text-[var(--noc-t3)]">{castReady || !cast.data ? 'Everything is planned and approved. Ready to bring it to life.' : 'Approve a picture for everyone in the Cast section, then your film can start.'}</p>
         <button
           type="button"
-          disabled={produce.isPending}
+          disabled={produce.isPending || !castReady}
           onClick={() => produce.mutate({ projectId })}
           className="mt-4 rounded-xl bg-[linear-gradient(90deg,#4f8bd6,#b25ad9)] px-6 py-3 font-black text-[#0B0D12] disabled:opacity-50"
         >
           {produce.isPending ? 'Starting…' : 'Produce'}
         </button>
-        {produce.error && <p className="mt-2 text-sm text-[#e35d5d]">{produce.error.message}</p>}
+        {produce.error && <p className="mt-2 text-sm text-[#e35d5d]">{productionStartError(produce.error.message)}</p>}
       </section>
     );
   }
@@ -207,13 +211,17 @@ export function ProductionPanel({ projectId, status }: { projectId: string; stat
                 {failedScenes.length > 0 && (
                   <button
                     type="button"
-                    disabled={produce.isPending}
+                    disabled={produce.isPending || !castReady}
                     onClick={() => produce.mutate({ projectId })}
                     className="mt-3 rounded-xl bg-[var(--noc-purple)] px-4 py-2 text-sm font-black text-[#0B0D12] disabled:opacity-50"
                   >
                     {produce.isPending ? 'Retrying…' : `Retry ${failedScenes.length} scene${failedScenes.length === 1 ? '' : 's'}`}
                   </button>
                 )}
+                {failedScenes.length > 0 && cast.data && !castReady && (
+                  <p className="mt-2 text-xs text-[var(--noc-t4)]">Approve a picture for everyone in the Cast section to retry.</p>
+                )}
+                {produce.error && <p role="alert" className="mt-2 text-sm text-[#e35d5d]">{productionStartError(produce.error.message)}</p>}
               </>
             )}
           </>

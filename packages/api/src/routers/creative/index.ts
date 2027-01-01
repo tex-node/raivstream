@@ -10,6 +10,7 @@ import { resolveStyleDefault, STYLE_DEFAULTS } from '../../lib/creative/styleDef
 import { creativeProjectRouter } from './project';
 import { creativeIntentRouter } from './intent';
 import { creativeHomerRouter } from './homer';
+import { creativeCastRouter } from './cast';
 import { creativeProductionRouter } from './production';
 import { creativeReviewRouter } from './review';
 import { creativeDirectorRouter } from './director';
@@ -159,6 +160,7 @@ export const creativeRouter = router({
   project: creativeProjectRouter,
   intent: creativeIntentRouter,
   homer: creativeHomerRouter,
+  cast: creativeCastRouter,
   production: creativeProductionRouter,
   review: creativeReviewRouter,
   director: creativeDirectorRouter,
