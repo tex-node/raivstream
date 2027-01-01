@@ -101,22 +101,22 @@ describe('the identity block reaches the prompt', () => {
 
 describe('reference resolution fails open', () => {
   const prismaWith = (rows: Array<{ assetUrl: string | null }>) =>
-    ({ characterReferenceAsset: { findMany: async () => rows } }) as never;
+    ({ creativeProject: { findMany: async () => [] }, characterReferenceAsset: { findMany: async () => rows } }) as never;
 
   it('returns approved urls, de-duplicated, capped', async () => {
     const urls = await resolveCreativeReferences(prismaWith([
       { assetUrl: 'https://cdn/1.png' },
       { assetUrl: 'https://cdn/1.png' },
       { assetUrl: 'https://cdn/2.png' },
-    ]), [{ name: 'Keeper' }]);
+    ]), 'u', [{ name: 'Keeper' }]);
     expect(urls).toEqual(['https://cdn/1.png', 'https://cdn/2.png']);
   });
 
   it('no approved references -> empty list, which routes to text-to-image', async () => {
-    expect(await resolveCreativeReferences(prismaWith([]), [{ name: 'Keeper' }])).toEqual([]);
+    expect(await resolveCreativeReferences(prismaWith([]), 'u', [{ name: 'Keeper' }])).toEqual([]);
   });
 
   it('no characters -> no query at all', async () => {
-    expect(await resolveCreativeReferences(prismaWith([{ assetUrl: 'x' }]), [])).toEqual([]);
+    expect(await resolveCreativeReferences(prismaWith([{ assetUrl: 'x' }]), 'u', [])).toEqual([]);
   });
 });

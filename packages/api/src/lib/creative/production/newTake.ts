@@ -67,7 +67,7 @@ export async function createNewTake(prisma: PrismaClient, input: NewTakeInput): 
   });
   const identityBlock = composeCreativeIdentityBlock(input.characters);
   const prompt = identityBlock ? `${framing.prompt}\n\nCHARACTER IDENTITY (must be preserved exactly):\n${identityBlock}` : framing.prompt;
-  const referenceImageUrls = await resolveCreativeReferences(prisma, input.characters);
+  const referenceImageUrls = await resolveCreativeReferences(prisma, owner.userId, input.characters);
 
   const row = await prisma.creativeProducedAsset.create({
     data: {

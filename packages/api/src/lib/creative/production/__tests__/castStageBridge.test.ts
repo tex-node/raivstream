@@ -62,41 +62,43 @@ describe('proof 2: the resolver sees a characterName-matched row with no charact
       { assetUrl: 'https://cdn/keeper.png' }, // matched BOTH branches
       { assetUrl: 'https://cdn/bird.png' },
     ]);
-    const prisma = { characterReferenceAsset: { findMany } } as never;
-    const urls = await resolveCreativeReferences(prisma, [{ name: 'Lighthouse Keeper' }]);
+    const prisma = { creativeProject: { findMany: async () => [] }, characterReferenceAsset: { findMany } } as never;
+    const urls = await resolveCreativeReferences(prisma, 'u', [{ name: 'Lighthouse Keeper' }]);
 
     expect(urls).toEqual(['https://cdn/keeper.png', 'https://cdn/bird.png']);
-    const where = (findMany.mock.calls[0] as unknown as [{ where: Record<string, unknown> }])[0].where;
+    const where = (findMany.mock.calls[0] as unknown as [{ where: { AND: unknown[] } }])[0].where;
     // the bridge itself: a relation-only match would never see a creative-owned row
-    expect(where.OR).toEqual([
-      { character: { name: { in: ['Lighthouse Keeper'] } } },
-      { characterName: { in: ['Lighthouse Keeper'] } },
-    ]);
+    expect(where.AND[1]).toEqual({
+      OR: [
+        { character: { name: { in: ['Lighthouse Keeper'] } } },
+        { characterName: { in: ['Lighthouse Keeper'] } },
+      ],
+    });
   });
 });
 
 describe('proof 3: production refuses until every cast character is approved', () => {
   it('throws with the unapproved characters named', async () => {
     const prisma = {
-      characterReferenceAsset: {
+      creativeProject: { findMany: async () => [{ id: 'p' }] }, characterReferenceAsset: {
         findMany: async () => [{ characterName: 'Lighthouse Keeper' }],
       },
     } as never;
-    await expect(assertCastApproved(prisma, { projectId: 'p', characters })).rejects.toThrow(/CAST_NOT_APPROVED.*Lost Bird/);
+    await expect(assertCastApproved(prisma, { projectId: 'p', userId: 'u', characters })).rejects.toThrow(/CAST_NOT_APPROVED.*Lost Bird/);
   });
 
   it('passes when every character is approved', async () => {
     const prisma = {
-      characterReferenceAsset: {
+      creativeProject: { findMany: async () => [{ id: 'p' }] }, characterReferenceAsset: {
         findMany: async () => [{ characterName: 'Lighthouse Keeper' }, { characterName: 'Lost Bird' }],
       },
     } as never;
-    await expect(assertCastApproved(prisma, { projectId: 'p', characters })).resolves.toBeUndefined();
+    await expect(assertCastApproved(prisma, { projectId: 'p', userId: 'u', characters })).resolves.toBeUndefined();
   });
 
   it('a cast with no characters does not block production', async () => {
-    const prisma = { characterReferenceAsset: { findMany: async () => [] } } as never;
-    await expect(assertCastApproved(prisma, { projectId: 'p', characters: [] })).resolves.toBeUndefined();
+    const prisma = { creativeProject: { findMany: async () => [{ id: 'p' }] }, characterReferenceAsset: { findMany: async () => [] } } as never;
+    await expect(assertCastApproved(prisma, { projectId: 'p', userId: 'u', characters: [] })).resolves.toBeUndefined();
   });
 });
 
@@ -129,7 +131,7 @@ describe('the gate is wired into the production path, not just exported', () => 
 
   function producePrisma(bible: unknown, approved: Array<{ characterName: string }>) {
     const prisma: any = {
-      creativeProject: { findFirst: async () => projectRow(bible) },
+      creativeProject: { findFirst: async () => projectRow(bible), findMany: async () => [{ id: 'p1' }] },
       characterReferenceAsset: { findMany: async () => approved },
       creativeProductionRun: { findFirst: async () => null, create: async () => ({ id: 'run1' }) },
       creativeProducedAsset: { findMany: async () => [], count: async () => 0, updateMany: async () => ({ count: 0 }) },
@@ -181,6 +183,7 @@ describe('the gate is ABOVE the early returns (the placement bug)', () => {
   function prismaFor(status: string, approved: string[]) {
     const prisma: any = {
       creativeProject: {
+        findMany: async () => [{ id: 'p1' }],
         findFirst: async () => ({ id: 'p1', userId: 'u1', status, projectType: 'STORY', productionPlan: { plan: { scenes: [] } }, brief: null, bible: { characters: [{ name: 'Lighthouse Keeper' }] } }),
       },
       characterReferenceAsset: { findMany: async () => approved.map((characterName) => ({ characterName })) },
