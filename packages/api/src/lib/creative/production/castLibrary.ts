@@ -24,7 +24,7 @@ import { libraryScope, ownedReferences } from './identityBlock';
  * pictures of the person. Changing these words means people agree again; old records keep the old words.
  */
 export const CAST_CONSENT =
-  'This is my own photo and I am 18 or older. I agree to Raivstream using it to make new pictures and videos of me in the films and stories I cast myself in, including later episodes of the same series.';
+  'This is my own photo and I am 18 or older. I agree to Raivstream keeping it privately and using it to make new pictures and videos of me, including changed versions (for example different hair, clothes or places), in the films and stories I cast myself in, including later episodes of the same series.';
 export const MAX_CAST_MEMBERS = 50;
 export const LIBRARY_STYLE = 'photorealistic';
 
