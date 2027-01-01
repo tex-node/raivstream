@@ -47,7 +47,7 @@ export interface MediaProbe {
   durationSeconds: number | null;
 }
 
-async function probeWithFfprobe(filePath: string): Promise<MediaProbe> {
+export async function probeWithFfprobe(filePath: string): Promise<MediaProbe> {
   return new Promise<MediaProbe>((resolve, reject) => {
     const child = spawn('ffprobe', [
       '-v', 'error',
