@@ -94,6 +94,9 @@ describe('asking Homer', () => {
     ['a cliffhanger with nothing to answer', 'CLIFFHANGER', STORY, reply(4, () => ({ nextAnswer: '' }))],
     ['a storyline the series does not have', 'CLIFFHANGER', { ...STORY, storylines: ['Who wrote it?'] }, reply(4, () => ({ storyline: 7 }))],
     ['a film-maker\'s name in the reason', 'ENDING', STORY, reply(4, () => ({ why: 'Very Hitchcock.' }))],
+    ['a film-maker\'s name in the story text', 'ENDING', STORY, reply(4, (index) => (index === 0 ? { text: 'A Hitchcock shot of the letter' } : {}))],
+    ['a film-maker\'s name in what comes next', 'CLIFFHANGER', STORY, reply(4, () => ({ nextAnswer: 'What would Chaplin do?' }))],
+    ['a film-maker\'s name in what is missing', 'FINISH', STORY, reply(4).replace('Nobody says', 'Orson Welles never says')],
     ['an idea too long for the box', 'IDEA', { title: '', kids: false }, reply(4, () => ({ text: 'x'.repeat(IDEA_MAX_CHARS + 1) }))],
     ['something that is not JSON', 'ENDING', STORY, 'Sure! Here you go.'],
   ])('asks once more after %s, then gives up without a stock answer', async (_name, kind, story, bad) => {

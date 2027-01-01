@@ -39,7 +39,6 @@ import {
 } from '../lib/creativeCritic';
 import { DEFAULT_R16_STORY_VISUAL_STYLE, DEFAULT_STORY_VISUAL_STYLE, enforceR16Style, isR16VisualStyle, normaliseStoryVisualStyle, styleLabel, stylePromptBlock, type StoryVisualStyleKey } from '../lib/storyVisualStyles';
 import { snapshotChapterVersion } from '../lib/story/chapterVersioning';
-import { carriedCliffhanger } from '../lib/homer/storyGuideService';
 import { createBatchRun, runBatch, recoverStuckBatchRuns, type BatchDeps } from '../lib/story/batchGeneration';
 import { randomBytes } from 'node:crypto';
 import {
@@ -57,6 +56,7 @@ import {
   sequenceRuntime,
   sequenceSnapshot,
 } from '../lib/sequencePlanning';
+import { carriedCliffhanger } from '../lib/homer/storyGuideService';
 import {
   ACTIVE_MOVIE_RENDER_STATUSES,
   MOVIE_RENDER_FEATURE_KEY,

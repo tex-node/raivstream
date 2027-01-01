@@ -175,6 +175,8 @@ export function readGuideAnswer(kind: GuideKind, raw: string, story: GuideStory,
 
   const count = story.paragraphs?.length ?? 0;
   const ownWords = [story.title, story.idea, story.before, ...(story.paragraphs ?? []), ...(story.facts ?? [])].join(' ');
+  // A character in the writer's own story may share the name, so it is allowed when the writer used it first.
+  const namesFilmMaker = (...texts: string[]) => PEOPLE.test(texts.join(' ')) && !PEOPLE.test(ownWords);
   const suggestions = list.map((item, index): Suggestion => {
     const at = `suggestion ${index + 1}`;
     const text = clean(item?.text);
@@ -182,7 +184,7 @@ export function readGuideAnswer(kind: GuideKind, raw: string, story: GuideStory,
     const why = clean(item?.why).slice(0, 300);
     if (!text || !title || !why) throw new Error(`${at} needs a title, text and why`);
     if (text.length > (kind === 'IDEA' ? IDEA_MAX_CHARS : MAX_TEXT)) throw new Error(`${at} is too long`);
-    if (PEOPLE.test(`${title} ${why}`) && !PEOPLE.test(ownWords)) throw new Error(`${at} names a film-maker; describe the technique instead`);
+    if (namesFilmMaker(title, text, why, clean(item.nextAnswer))) throw new Error(`${at} names a film-maker; describe the technique instead`);
 
     const result: Suggestion = { title, text, why, styles: slots[index]!, keep: count };
     if (kind === 'ENDING' || kind === 'CLIFFHANGER') {
@@ -209,6 +211,7 @@ export function readGuideAnswer(kind: GuideKind, raw: string, story: GuideStory,
   const missing = kind === 'FINISH' && Array.isArray(parsed.missing)
     ? parsed.missing.map(clean).filter(Boolean).slice(0, 4).map((entry) => entry.slice(0, 240))
     : [];
+  if (namesFilmMaker(...missing)) throw new Error('"missing" names a film-maker; describe the technique instead');
   if (kind === 'FINISH' && missing.length === 0) throw new Error('"missing" must say what the story still needs');
   return { missing, suggestions };
 }
