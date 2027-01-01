@@ -13,6 +13,9 @@ const USER = { id: 'user_1', role: 'CREATOR' as const, username: 'creator' };
 
 function fakeDb(project: any) {
   return {
+    featureCreditRate: {
+      findUnique: async ({ where }: any) => ({ creditsPerUnit: where.featureKey === 'generate:h3_max' ? 200 : 80, isActive: true }),
+    },
     creativeProject: {
       findFirst: async ({ where }: any) => (project && project.userId === where.userId ? project : null),
     },

@@ -122,6 +122,27 @@ describe('createBatchRun', () => {
   });
 });
 
+describe('scenes with several character references cost more', () => {
+  const sceneCosts: BatchDeps['sceneCosts'] = async () => new Map([['s1', 80], ['s2', 200]]);
+  const pricedDeps = { ...deps(async () => ({ assetId: 'a' })), sceneCosts };
+
+  it('counts the real cost against the limit before starting', async () => {
+    const input = { projectId: 'p1', userId: 'u1', sceneIds: ['s1', 's2'] };
+    await expect(createBatchRun(makePrisma(), { ...input, costCapCredits: 279 }, pricedDeps)).rejects.toThrow(/280 credits/);
+    await expect(createBatchRun(makePrisma(), { ...input, costCapCredits: 280 }, pricedDeps)).resolves.toBeTruthy();
+  });
+
+  it('records the real cost and stops before a scene the limit cannot cover', async () => {
+    const prisma = makePrisma();
+    seedRun(prisma, { costCapCredits: 279 });
+    seedItem(prisma, { sceneId: 's1' });
+    seedItem(prisma, { sceneId: 's2' });
+    await runBatch(prisma, 'run-1', pricedDeps);
+    expect(prisma.__runs[0]).toMatchObject({ status: 'PAUSED', costUsedCredits: 80 });
+    expect(prisma.__items.map((i: any) => i.status)).toEqual(['READY', 'QUEUED']);
+  });
+});
+
 describe('runBatch', () => {
   it('completes when all items succeed', async () => {
     const prisma = makePrisma();

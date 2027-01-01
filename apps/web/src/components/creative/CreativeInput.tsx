@@ -4,20 +4,15 @@ import { useState } from 'react';
 import { IntentSuggestions } from './IntentSuggestions';
 
 const SUGGESTIONS = ['Tell a story', 'Teach something', 'Promote something', 'Transform something'];
-const ATTACHMENTS = ['Image', 'Video', 'Script', 'Audio', 'Product'];
 
 export function CreativeInput({
   text,
   onChange,
-  attachments,
-  onToggleAttachment,
   onSubmit,
   disabled,
 }: {
   text: string;
   onChange: (value: string) => void;
-  attachments: string[];
-  onToggleAttachment: (label: string) => void;
   onSubmit: () => void;
   disabled?: boolean;
 }) {
@@ -58,28 +53,6 @@ export function CreativeInput({
         >
           Interpret
         </button>
-      </div>
-
-      <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[rgba(233,233,237,0.08)] pt-3">
-        <span className="text-xs font-bold text-[var(--noc-t6)]">Add a reference:</span>
-        {ATTACHMENTS.map((label) => {
-          const active = attachments.includes(label);
-          return (
-            <button
-              key={label}
-              type="button"
-              aria-pressed={active}
-              onClick={() => onToggleAttachment(label)}
-              className={`rounded-full border px-3 py-1 text-xs font-semibold ${
-                active
-                  ? 'border-[var(--noc-purple)] bg-[rgba(178,90,217,0.14)] text-[var(--noc-t1)]'
-                  : 'border-[rgba(233,233,237,0.14)] text-[var(--noc-t4)] hover:border-[var(--noc-purple)]'
-              }`}
-            >
-              {active ? `✓ ${label}` : `+ ${label}`}
-            </button>
-          );
-        })}
       </div>
     </div>
   );

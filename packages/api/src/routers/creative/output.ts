@@ -1,6 +1,7 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { creativeProcedure, router } from '../../trpc';
+import { invalidateFeedCaches } from '../../lib/cache';
 import { outputService } from '../../lib/creative/output/service';
 import { CreativeError } from '../../lib/creative/shared/errors';
 import { timedCreative } from '../../lib/creative/observability/metrics';
@@ -48,17 +49,21 @@ export const creativeOutputRouter = router({
       projectId: z.string(),
       outputId: z.string(),
       title: z.string().min(1).max(100),
+      description: z.string().max(500).optional(),
       isKidsSafe: z.boolean().default(false),
     }))
     .mutation(async ({ ctx, input }) => {
       try {
-        return await timedCreative('output.publish', () => outputService.publish(ctx.prisma, {
+        const published = await timedCreative('output.publish', () => outputService.publish(ctx.prisma, {
           projectId: input.projectId,
           userId: ctx.user.id,
           outputId: input.outputId,
           title: input.title,
+          description: input.description,
           isKidsSafe: input.isKidsSafe,
         }));
+        if (published.created) await invalidateFeedCaches();
+        return published;
       } catch (error) {
         throw toTrpcError(error, 'Output could not be published.');
       }

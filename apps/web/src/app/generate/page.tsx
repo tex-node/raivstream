@@ -2,6 +2,9 @@
 
 import { useState, useEffect } from 'react';
 import { generateFormShape, canSubmitGenerateForm } from '@/lib/generateFormShape';
+import { clampDuration, generationCredits } from '@/lib/generationPrice';
+import { PicturePicker } from '@/components/media/PicturePicker';
+import { useAvatarQuote } from '@/lib/useAvatarQuote';
 import { useRouter } from 'next/navigation';
 import { Navbar } from '@/components/layout/Navbar';
 import { useUser } from '@/lib/auth';
@@ -51,6 +54,7 @@ export default function GeneratePage() {
   const [pubTags,        setPubTags]        = useState('');
   const [storyProjectId, setStoryProjectId] = useState<string | null>(null);
   const [storyboardShotId, setStoryboardShotId] = useState<string | null>(null);
+  const [pictureUploading, setPictureUploading] = useState(false);
   const [savedStoryboardOutputId, setSavedStoryboardOutputId] = useState<string | null>(null);
 
   const { data: models }                               = trpc.generation.listModels.useQuery();
@@ -66,6 +70,8 @@ export default function GeneratePage() {
   const currentModel  = visibleModels.find((m) => m.id === selectedModel)
     ?? visibleModels[0];
 
+  const clipSeconds = clampDuration(currentModel, duration);
+
   // D-076 - Fabric is media-driven: no prompt, no format, no duration.
   const form = generateFormShape({
     modelId: selectedModel,
@@ -73,9 +79,12 @@ export default function GeneratePage() {
     requiresAudioUrl: currentModel?.requiresAudioUrl,
   });
   const needsSeedImage = form.requireSeedImage && !seedImageUrl.trim();
+  const avatarQuote = useAvatarQuote(fabricAudioUrl, { enabled: isFabric && Boolean(isSignedIn), flatCredits: currentModel?.creditCost ?? null });
   const canSubmit = canSubmitGenerateForm(form, {
     prompt, seedImageUrl, audioUrl: fabricAudioUrl, consent: fabricConsent,
-  });
+  }) && !pictureUploading && (!isFabric || avatarQuote.credits !== null);
+  // An avatar is priced by the length of its recording, so it has no price until that is measured.
+  const buttonCredits = isFabric ? avatarQuote.credits : generationCredits(currentModel, clipSeconds);
   const pollInterval   = SLOW_MODELS.includes(selectedModel) ? 10_000 : 4_000;
 
   const switchMode = (mode: GenerationMode) => {
@@ -83,6 +92,13 @@ export default function GeneratePage() {
     setSelectedModel(mode === 'image' ? DEFAULT_IMAGE_MODEL : DEFAULT_VIDEO_MODEL);
     setActiveJobId(null);
     setShowPublish(false);
+  };
+
+  /** Makes a finished picture the first frame of a new video. */
+  const animatePicture = (url: string) => {
+    switchMode('video');
+    setSeedImageUrl(url);
+    setPrompt('');
   };
 
   const createJob = trpc.generation.create.useMutation({
@@ -118,6 +134,11 @@ export default function GeneratePage() {
 
   const historyJob   = activeJobId ? (myJobs?.jobs.find((j: { id: string }) => j.id === activeJobId) ?? null) : null;
   const activeJob    = jobStatus ?? historyJob;
+  // Recent generations can be opened in either mode, so the file decides how it is shown.
+  const outputIsPicture = activeJob?.outputUrl
+    ? /\.(png|jpe?g|webp|gif)(\?|$)/i.test(activeJob.outputUrl)
+      || (!/\.(mp4|webm|mov)(\?|$)/i.test(activeJob.outputUrl) && generationMode === 'image')
+    : false;
   const isGenerating = createJob.isPending
     || (pollEnabled && activeJob?.status !== 'COMPLETED' && activeJob?.status !== 'FAILED');
 
@@ -185,11 +206,11 @@ export default function GeneratePage() {
       // default. An empty string would fail z.string().min(3) instead.
       prompt:         prompt.trim() || undefined,
       negativePrompt: negativePrompt.trim() || undefined,
-      duration:       generationMode === 'video' ? duration : undefined,
+      duration:       generationMode === 'video' ? clipSeconds : undefined,
       aspectRatio,
       seedImageUrl:   seedImageUrl.trim() || undefined,
       ...(isFabric
-        ? { audioUrl: fabricAudioUrl.trim(), consent: true as const }
+        ? { audioUrl: fabricAudioUrl.trim(), consent: true as const, acceptedCredits: avatarQuote.acceptedCredits }
         : {}),
     });
   };
@@ -283,7 +304,7 @@ export default function GeneratePage() {
                         className="bg-[var(--noc-page)] text-[var(--noc-t1)]"
                       >
                         {m.badge === 'coming-soon' ? `${m.label} (Coming Soon)` : m.creditCost != null
-                          ? `${m.icon}  ${m.label}  —  ${m.creditCost} credits`
+                          ? `${m.icon}  ${m.label}  —  ${m.creditsPerSecond != null ? `${m.creditsPerSecond} credits a second` : `${m.creditCost} credits`}`
                           : `${m.icon}  ${m.label}`}
                       </option>
                     ))}
@@ -344,26 +365,18 @@ export default function GeneratePage() {
               {generationMode === 'video' && (
                 <div>
                   <label className="text-xs text-[var(--noc-t5)] font-medium uppercase tracking-wider block mb-2">
-                    Seed Image URL
+                    Starting picture
                     {currentModel?.requiresSeedImage
                       ? <span className="text-[var(--noc-magenta)] ml-1 normal-case">* required for {isFabric ? 'VEED_FABRIC' : currentModel.label}</span>
                       : <span className="text-[var(--noc-t6)] ml-1 normal-case">(optional)</span>}
                   </label>
-                  <input
-                    type="url"
-                    value={seedImageUrl}
-                    onChange={(e) => setSeedImageUrl(e.target.value)}
-                    placeholder={currentModel?.requiresSeedImage ? 'https://example.com/presenter.jpg' : 'https://example.com/image.jpg'}
-                    className={`w-full bg-[var(--noc-card)] border rounded-xl px-4 py-2.5 text-[var(--noc-t1)] placeholder-[var(--noc-t6)] text-sm focus:outline-none transition-colors ${
-                      needsSeedImage ? 'border-[var(--noc-magenta)]/70' : 'border-[var(--noc-hairline)] focus:border-[var(--noc-magenta)]/60'
-                    }`}
-                  />
+                  <PicturePicker value={seedImageUrl} onChange={setSeedImageUrl} onUploadingChange={setPictureUploading} camera={isFabric ? 'user' : 'environment'} />
                   {needsSeedImage && (
                     <p className="text-[var(--noc-magenta)] text-xs mt-1.5 flex items-center gap-1.5">
                       <svg className="w-3 h-3 shrink-0" fill="currentColor" viewBox="0 0 20 20">
                         <path fillRule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 5a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 5zm0 9a1 1 0 100-2 1 1 0 000 2z" clipRule="evenodd" />
                       </svg>
-                      {currentModel?.label} needs a starting image.
+                      {currentModel?.label} needs a starting picture.
                     </p>
                   )}
                 </div>
@@ -386,6 +399,8 @@ export default function GeneratePage() {
                     placeholder="https://example.com/audio.mp3"
                     className="mb-3 w-full rounded-lg bg-[var(--noc-page)] px-3 py-2 text-sm text-[var(--noc-t1)] outline-none"
                   />
+                  {avatarQuote.isMeasuring && <p className="mb-3 text-xs text-[var(--noc-t5)]">Measuring your recording…</p>}
+                  {avatarQuote.error && <p className="mb-3 text-xs font-semibold text-[var(--noc-magenta)]">{avatarQuote.error}</p>}
                   <span className="text-xs text-[var(--noc-t5)] font-medium uppercase tracking-wider block mb-2">Consent</span>
                   <label className="flex items-start gap-2 text-sm font-semibold text-[var(--noc-t1)]">
                     <input
@@ -425,13 +440,13 @@ export default function GeneratePage() {
               {generationMode === 'video' && !form.isFabric && (
                 <div>
                   <label className="text-xs text-[var(--noc-t5)] font-medium uppercase tracking-wider block mb-2">
-                    Duration — {duration}s
+                    Duration — {clipSeconds}s
                   </label>
                   <input
                     type="range"
                     min={currentModel?.minDuration ?? 1}
                     max={currentModel?.maxDuration ?? 10}
-                    value={Math.max(currentModel?.minDuration ?? 1, Math.min(currentModel?.maxDuration ?? 10, duration))}
+                    value={clipSeconds}
                     onChange={(e) => setDuration(Number(e.target.value))}
                     className="w-full accent-[var(--noc-magenta)]"
                   />
@@ -481,8 +496,8 @@ export default function GeneratePage() {
                 ) : (
                   <>
                     ✨ Generate {generationMode === 'image' ? 'Image' : 'Video'}
-                    {currentModel?.creditCost != null && (
-                      <span className="opacity-70 font-normal text-xs">({currentModel.creditCost} credits)</span>
+                    {buttonCredits != null && (
+                      <span className="opacity-70 font-normal text-xs">({buttonCredits.toLocaleString()} credits)</span>
                     )}
                   </>
                 )}
@@ -548,7 +563,7 @@ export default function GeneratePage() {
                   </div>
                 ) : activeJob?.outputUrl ? (
                   <div className="space-y-3">
-                    {generationMode === 'image' ? (
+                    {outputIsPicture ? (
                       <img src={activeJob.outputUrl} alt="Generated" className="w-full rounded-xl object-cover" />
                     ) : (
                       <video src={activeJob.outputUrl} controls loop className="w-full rounded-xl" />
@@ -562,7 +577,7 @@ export default function GeneratePage() {
                           const url = URL.createObjectURL(blob);
                           const a = document.createElement('a');
                           a.href = url;
-                          a.download = `raivstream-${activeJob.id.slice(0, 8)}.${generationMode === 'image' ? 'jpg' : 'mp4'}`;
+                          a.download = `raivstream-${activeJob.id.slice(0, 8)}.${outputIsPicture ? 'jpg' : 'mp4'}`;
                           document.body.appendChild(a); a.click();
                           document.body.removeChild(a);
                           URL.revokeObjectURL(url);
@@ -575,6 +590,14 @@ export default function GeneratePage() {
                       </svg>
                       Download
                     </button>
+                    {outputIsPicture && (
+                      <button
+                        onClick={() => animatePicture(activeJob.outputUrl!)}
+                        className="w-full py-2 rounded-xl text-sm font-semibold border border-[var(--noc-magenta)] text-[var(--noc-t1)] hover:bg-[rgba(217,70,168,0.1)] transition-colors"
+                      >
+                        Animate this
+                      </button>
+                    )}
                     {!showPublish ? (
                       <button
                         onClick={() => { setShowPublish(true); setPubTitle(prompt.slice(0, 60)); }}

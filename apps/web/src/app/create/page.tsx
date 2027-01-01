@@ -127,7 +127,8 @@ export default function CreatePage() {
 
     if (draft && isMeaningfulDraft(draft)) {
       setText(draft.text);
-      setAttachments(draft.attachments);
+      // Older drafts may hold labels from the removed "Add a reference" chips, which never carried a file.
+      setAttachments(draft.attachments.filter((item) => !['Image', 'Video', 'Script', 'Audio', 'Product'].includes(item)));
       setSourceSupplied(draft.sourceSupplied);
       setInterpreted(draft.interpreted);
       setRestored(true);
@@ -318,11 +319,12 @@ export default function CreatePage() {
             fileName: pending.file.name,
             contentType: pending.file.type || 'image/jpeg',
           });
-          await fetch(uploadUrl, {
+          const put = await fetch(uploadUrl, {
             method: 'PUT',
             body: pending.file,
             headers: { 'Content-Type': pending.file.type || 'image/jpeg' },
           });
+          if (!put.ok) throw new Error(`Upload failed (${put.status})`);
           await confirmUpload.mutateAsync({ projectId: project.id, key, label: pending.label, kind: pending.kind });
           readyForPlan = true;
         } catch {
@@ -373,9 +375,6 @@ export default function CreatePage() {
   const readiness = readinessQuery.data?.readiness;
 
   // ─── Intent text handlers ─────────────────────────────────────────────────
-
-  const toggleAttachment = (label: string) =>
-    setAttachments((current) => (current.includes(label) ? current.filter((item) => item !== label) : [...current, label]));
 
   const appendText = (addition: string) => setText((current) => `${current.trim().replace(/[.;]?$/, '')}. ${addition}`);
 
@@ -642,8 +641,6 @@ export default function CreatePage() {
             <CreativeInput
               text={text}
               onChange={setText}
-              attachments={attachments}
-              onToggleAttachment={toggleAttachment}
               onSubmit={handleContinue}
               disabled={createProject.isPending}
             />

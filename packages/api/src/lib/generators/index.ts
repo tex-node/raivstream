@@ -29,6 +29,7 @@ import { submitFalFlux2, getFalFlux2Status, cancelFalFlux2 } from './falFlux2';
 import { submitFalKontext, getFalKontextStatus, cancelFalKontext } from './falKontext';
 import { submitFalFlux2Edit, getFalFlux2EditStatus, cancelFalFlux2Edit } from './falFlux2Edit';
 import { submitFalH3Max, getFalH3MaxStatus, cancelFalH3Max } from './falH3Max';
+import { VEED_RENDER_RESOLUTION } from '../generationCost';
 import { submitFalVeed, getFalVeedStatus, cancelFalVeed } from './falVeed';
 import type { GenerationJobError, GenerationJobState } from './jobModel';
 import { getDefaultProviderLimiter, providerIdForModel } from './providerRateLimit';
@@ -206,7 +207,7 @@ async function dispatchSubmitGenerationJob(input: GenerateInput): Promise<Genera
       const jobId = await submitFalVeed({
         imageUrl: input.seedImageUrl!,
         audioUrl: input.audioUrl!,
-        resolution: '480p',
+        resolution: VEED_RENDER_RESOLUTION,
       });
       return { providerJobId: jobId };
     }

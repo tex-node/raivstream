@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as creditsModule from '../../lib/credits';
 import * as generatorsModule from '../../lib/generators';
 import { __setVeedGateDepsForTests } from '../../lib/veedFabricSafety';
+import { invalidatePrefix } from '../../lib/cache';
 import { appRouter } from '../../index';
 
 /**
@@ -161,6 +162,69 @@ describe('generation.create — VEED Fabric wiring', () => {
   });
 });
 
+describe('generation.requestPictureUpload', () => {
+  beforeEach(() => {
+    for (const [name, value] of Object.entries({
+      R2_ENDPOINT: 'https://account.r2.cloudflarestorage.com', R2_ACCESS_KEY_ID: 'test', R2_SECRET_ACCESS_KEY: 'test', R2_BUCKET_NAME: 'bucket', R2_PRIVATE_BUCKET_NAME: 'private-bucket', R2_PUBLIC_URL: 'https://cdn.test',
+    })) vi.stubEnv(name, value);
+  });
+  afterEach(() => vi.unstubAllEnvs());
+  const caller = () => appRouter.createCaller(makeCtx(makePrisma()));
+
+  it("gives a private reference inside the caller's own folder, never an address", async () => {
+    const { uploadUrl, ref } = await caller().generation.requestPictureUpload({ contentType: 'image/png', fileSizeBytes: 1000 });
+    expect(ref).toMatch(/^raiv-private:\/\/\/generation-pictures\/u1\/[\w-]+\.png$/);
+    expect(uploadUrl).toContain('private-bucket');
+    expect(uploadUrl).toContain('X-Amz-Signature=');
+  });
+
+  it('does the same for a recording, including under the name installed apps read', async () => {
+    const upload = await caller().generation.requestAudioUpload({ filename: 'me.m4a', contentType: 'audio/mp4', fileSizeBytes: 1000 });
+    expect(upload.ref).toMatch(/^raiv-private:\/\/\/avatar-audio\/u1\/[\w-]+\.m4a$/);
+    expect(upload.publicUrl).toBe(upload.ref);
+  });
+
+  it('refuses the upload rather than using the public bucket when private storage is missing', async () => {
+    for (const name of ['', 'bucket']) {
+      vi.stubEnv('R2_PRIVATE_BUCKET_NAME', name);
+      await expect(caller().generation.requestPictureUpload({ contentType: 'image/png', fileSizeBytes: 1000 })).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+    }
+  });
+
+  it('opens private files for the safety checks and the provider, and stores only the references', async () => {
+    vi.stubEnv('VIDEO_PER_SECOND_PRICING', '');
+    spies.submit.mockClear();
+    const moderateImage = vi.fn(async (_: { url: string }) => ({ verdict: 'allowed' as const }));
+    const probe = vi.fn(async (_: string) => 12);
+    const transcribe = vi.fn(async (_: string) => 'hello world');
+    __setVeedGateDepsForTests({ moderateImage: moderateImage as never, probe, log: vi.fn(), transcribe, moderateText: vi.fn(async () => ({ allowed: true })) });
+    const prisma = makePrisma();
+    const image = 'raiv-private:///generation-pictures/u1/me.png';
+    const audio = 'raiv-private:///avatar-audio/u1/me.mp3';
+    await appRouter.createCaller(makeCtx(prisma)).generation.create({ model: 'VEED_FABRIC', seedImageUrl: image, audioUrl: audio, consent: true });
+
+    const sent = spies.submit.mock.calls[0]![0] as { seedImageUrl: string; audioUrl: string };
+    for (const link of [moderateImage.mock.calls[0]![0].url, probe.mock.calls[0]![0], transcribe.mock.calls[0]![0], sent.seedImageUrl, sent.audioUrl]) {
+      expect(link).toMatch(/^https:\/\/.*private-bucket.*X-Amz-Expires=7200/);
+    }
+    expect(prisma.generationJob.create).toHaveBeenCalledWith({ data: expect.objectContaining({ seedImageUrl: image, audioUrl: audio }) });
+  });
+
+  it("refuses somebody else's picture or recording", async () => {
+    spies.submit.mockClear();
+    const theirs = 'raiv-private:///avatar-audio/u2/them.mp3';
+    await expect(caller().generation.avatarQuote({ audioUrl: theirs })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(caller().generation.create({ model: 'VEED_FABRIC', seedImageUrl: IMAGE, audioUrl: theirs, consent: true })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(caller().generation.create({ model: 'H3_MAX', prompt: 'she waves', seedImageUrl: 'raiv-private:///creative-projects/p9/sources/a.png' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(spies.submit).not.toHaveBeenCalled();
+  });
+
+  it('refuses other file types and files over 10 MB', async () => {
+    await expect(caller().generation.requestPictureUpload({ contentType: 'image/svg+xml' as never, fileSizeBytes: 1000 })).rejects.toThrow();
+    await expect(caller().generation.requestPictureUpload({ contentType: 'image/png', fileSizeBytes: 11 * 1024 * 1024 })).rejects.toThrow();
+  });
+});
+
 describe('generation.create — per-second pricing path (production config)', () => {
   it('gates VEED_FABRIC before the per-second branch that returns early', async () => {
     // Production runs with VIDEO_PER_SECOND_PRICING on. That branch returns via
@@ -190,5 +254,80 @@ describe('generation.create — per-second pricing path (production config)', ()
     expect(spies.deduct).not.toHaveBeenCalled();
     expect(spies.submit).not.toHaveBeenCalled();
     vi.unstubAllEnvs();
+  });
+});
+
+describe('an avatar is charged for the length of its recording', () => {
+  const request = { model: 'VEED_FABRIC' as const, seedImageUrl: IMAGE, audioUrl: AUDIO, consent: true };
+
+  function setup(audioSeconds: number | null) {
+    vi.stubEnv('VIDEO_PER_SECOND_PRICING', 'true');
+    __setVeedGateDepsForTests({
+      moderateImage: vi.fn(async () => ({ verdict: 'allowed' as const })),
+      probe: vi.fn(async () => audioSeconds),
+      log: vi.fn(),
+      transcribe: vi.fn(async () => 'hello world'),
+      moderateText: vi.fn(async () => ({ allowed: true })),
+    });
+    const reserve = vi.spyOn(creditsModule, 'reserveCredits').mockImplementation(async (_prisma, input) => input.amount);
+    const rates: Record<string, number> = { 'generate:veed_fabric_480p': 225, 'generate:veed_fabric_720p': 420 };
+    const prisma = {
+      ...makePrisma(),
+      featureCreditRate: {
+        findUnique: vi.fn(async ({ where }: any) => (rates[where.featureKey] ? { creditsPerUnit: rates[where.featureKey], isActive: true } : null)),
+        findMany: vi.fn(async () => Object.entries(rates).map(([featureKey, creditsPerUnit]) => ({ featureKey, creditsPerUnit }))),
+      },
+    };
+    return { prisma, reserve, caller: appRouter.createCaller(makeCtx(prisma as never)) };
+  }
+
+  beforeEach(() => invalidatePrefix('feature:rate:'));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('the quote and the charge agree, whatever duration or resolution the client claims', async () => {
+    const { prisma, reserve, caller } = setup(29.4);
+    const quote = await caller.generation.avatarQuote({ audioUrl: AUDIO });
+    expect(quote).toEqual({ seconds: 29.4, creditsByResolution: { '480p': 6615 } });
+
+    await caller.generation.create({ ...request, duration: 5, resolution: '720p', acceptedCredits: 6615 });
+    expect(reserve.mock.calls[0]![1]).toMatchObject({ featureKey: 'generate:veed_fabric_480p', amount: 6615 });
+    expect((prisma.generationJob.create.mock.calls as any)[0][0].data).toMatchObject({ duration: 30, resolution: '480p' });
+  });
+
+  it('refuses to charge more than the price that was shown', async () => {
+    const { reserve, caller } = setup(29.4);
+    // An app that predates the quote sends no accepted price; it only ever showed 5 seconds.
+    await expect(caller.generation.create(request)).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+    await expect(caller.generation.create({ ...request, acceptedCredits: 1125 })).rejects.toThrow(/6,615 credits/);
+    expect(reserve).not.toHaveBeenCalled();
+    expect(spies.submit).not.toHaveBeenCalled();
+  });
+
+  it('a recording under 5 seconds still works from an older app, at its lower price', async () => {
+    const { reserve, caller } = setup(4);
+    await caller.generation.create(request);
+    expect(reserve.mock.calls[0]![1]).toMatchObject({ amount: 900 });
+  });
+
+  it('refuses, uncharged, when the length cannot be read', async () => {
+    const { reserve, caller } = setup(null);
+    await expect(caller.generation.create({ ...request, acceptedCredits: 99_999 })).rejects.toThrow(/could not read the length/);
+    await expect(caller.generation.avatarQuote({ audioUrl: AUDIO })).rejects.toThrow(/could not read the length/);
+    expect(reserve).not.toHaveBeenCalled();
+    expect(spies.submit).not.toHaveBeenCalled();
+  });
+
+  it('a retry is charged for the recording too, not the old flat price', async () => {
+    const { prisma, caller } = setup(20);
+    const failed = { ...prisma.job, status: 'FAILED', retryCount: 0, retryable: true, duration: 20, resolution: '480p', audioUrl: AUDIO, seedImageUrl: IMAGE, aspectRatio: '9:16', metadata: null };
+    Object.assign(prisma.generationJob, {
+      findFirst: vi.fn(async () => failed),
+      findUnique: vi.fn(async () => failed),
+      updateMany: vi.fn(async () => ({ count: 1 })),
+    });
+    vi.stubEnv('CREDIT_RESERVE_SETTLE', 'false');
+    await caller.generation.retry({ jobId: 'job-1' });
+    expect(spies.deduct.mock.calls[0]![2]).toBe('generate:veed_fabric_480p');
+    expect(spies.deduct.mock.calls[0]![6]).toEqual({ amountCredits: 4500 });
   });
 });

@@ -50,7 +50,8 @@ vi.mock('../../lib/story/characterIdentity', async (importOriginal) => {
 });
 
 import { batchDepsFor } from '../story';
-import { computeSceneImageRouting } from '../../lib/story/characterIdentity';
+import { computeSceneImageRouting, fetchApprovedReferences } from '../../lib/story/characterIdentity';
+import { deductCredits } from '../../lib/credits';
 
 function makePrisma() {
   const project = {
@@ -72,7 +73,7 @@ function makePrisma() {
   };
   return {
     storyProject: { findFirst: vi.fn(async () => project) },
-    storySceneSeed: { findFirst: vi.fn(async () => scene) },
+    storySceneSeed: { findFirst: vi.fn(async () => scene), findMany: vi.fn(async () => [scene]), update: vi.fn(async () => ({})) },
     characterReferenceAsset: { findMany: vi.fn(async () => [{ id: 'ref1', assetUrl: 'https://cdn.test/ref.png' }]) },
     storySceneAsset: {
       create: vi.fn(async ({ data }: any) => ({ id: 'asset1', ...data })),
@@ -98,5 +99,17 @@ describe('batchDepsFor wiring', () => {
     expect(arg.sceneId).toBe('s1');
     expect(arg.requestedModel).toBe('FLUX2');
     expect(arg.capabilityLive).toBe(true);
+  });
+
+  it('quotes and charges the same price for a scene with three references', async () => {
+    const refs = ['a', 'b', 'c'].map((name) => ({ characterName: name, assetUrl: `https://cdn.test/${name}.png` }));
+    vi.mocked(fetchApprovedReferences).mockResolvedValue(refs);
+    vi.mocked(computeSceneImageRouting).mockReturnValue({
+      effectiveModel: 'FLUX2_EDIT', effectivePrompt: 'x', imageUrls: refs.map((r) => r.assetUrl), truncated: false, editLive: true, seed: 1,
+    });
+    const deps = await batchDepsFor(ctx(makePrisma()));
+    expect((await deps.sceneCosts!('p1', ['s1'])).get('s1')).toBe(160);
+    await deps.generateScene({ projectId: 'p1' }, 's1').catch(() => undefined);
+    expect(vi.mocked(deductCredits).mock.calls[0]![6]).toEqual({ amountCredits: 160 });
   });
 });

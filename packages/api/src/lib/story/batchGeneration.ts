@@ -24,8 +24,16 @@ export const BATCH_RECOVERY_GUARD_MS = 30 * 1000;
 export interface BatchDeps {
   /** The existing scene-image generation path, provided by the router. */
   generateScene: (run: { projectId: string }, sceneId: string) => Promise<{ assetId: string }>;
-  /** Per-scene credit cost for the model in use (FLUX2). */
+  /** Credits for a scene with at most one character reference. */
   perItemCost: number;
+  /** What each scene will really cost; scenes with several references cost more. Defaults to perItemCost. */
+  sceneCosts?: (projectId: string, sceneIds: string[]) => Promise<Map<string, number>>;
+}
+
+/** Credits per scene, in the order asked for. */
+export async function batchSceneCosts(deps: BatchDeps, projectId: string, sceneIds: string[]): Promise<number[]> {
+  const costs = await deps.sceneCosts?.(projectId, sceneIds);
+  return sceneIds.map((id) => costs?.get(id) ?? deps.perItemCost);
 }
 
 let lastRecoveryAt = 0;
@@ -63,7 +71,7 @@ export async function createBatchRun(
   if (active) throw new TRPCError({ code: 'CONFLICT', message: 'A batch is already running for this story.' });
 
   const costCapCredits = input.costCapCredits ?? BATCH_DEFAULT_COST_CAP;
-  const estimated = sceneIds.length * deps.perItemCost;
+  const estimated = (await batchSceneCosts(deps, input.projectId, sceneIds)).reduce((sum, cost) => sum + cost, 0);
   if (estimated > costCapCredits) {
     throw new TRPCError({
       code: 'BAD_REQUEST',
@@ -102,7 +110,7 @@ export async function runBatch(prisma: any, runId: string, deps: BatchDeps): Pro
     });
     if (!current || current.status !== 'RUNNING') return;
 
-    let queued = await prisma.batchGenerationItem.findMany({
+    const queued = await prisma.batchGenerationItem.findMany({
       where: { runId, status: 'QUEUED' },
       orderBy: { createdAt: 'asc' },
       take: current.concurrency,
@@ -110,18 +118,25 @@ export async function runBatch(prisma: any, runId: string, deps: BatchDeps): Pro
     if (queued.length === 0) break;
 
     // Cost-cap check BEFORE claiming the next items (fail-closed).
-    const affordable = Math.floor((current.costCapCredits - current.costUsedCredits) / deps.perItemCost);
-    if (affordable <= 0) {
+    const costs = await batchSceneCosts(deps, initial.projectId, queued.map((item: { sceneId: string }) => item.sceneId));
+    let budget = current.costCapCredits - current.costUsedCredits;
+    const affordable: Array<{ item: { id: string; sceneId: string }; cost: number }> = [];
+    for (const [index, item] of queued.entries()) {
+      const cost = costs[index]!;
+      if (cost > budget) break;
+      budget -= cost;
+      affordable.push({ item, cost });
+    }
+    if (affordable.length === 0) {
       await prisma.batchGenerationRun.update({
         where: { id: runId },
         data: { status: 'PAUSED', pauseReason: `Reached your credit limit (${current.costCapCredits}).`, finishedAt: new Date() },
       });
       return;
     }
-    if (affordable < queued.length) queued = queued.slice(0, affordable);
 
     await Promise.all(
-      queued.map(async (item: { id: string; sceneId: string }) => {
+      affordable.map(async ({ item, cost }) => {
         const claimed = await prisma.batchGenerationItem.updateMany({
           where: { id: item.id, status: 'QUEUED' },
           data: { status: 'RUNNING', attemptCount: { increment: 1 } },
@@ -131,11 +146,11 @@ export async function runBatch(prisma: any, runId: string, deps: BatchDeps): Pro
           const res = await deps.generateScene(initial, item.sceneId);
           await prisma.batchGenerationItem.update({
             where: { id: item.id },
-            data: { status: 'READY', assetId: res.assetId, creditsUsed: deps.perItemCost, errorMessage: null },
+            data: { status: 'READY', assetId: res.assetId, creditsUsed: cost, errorMessage: null },
           });
           await prisma.batchGenerationRun.update({
             where: { id: runId },
-            data: { costUsedCredits: { increment: deps.perItemCost }, lastHeartbeatAt: new Date() },
+            data: { costUsedCredits: { increment: cost }, lastHeartbeatAt: new Date() },
           });
         } catch (error) {
           // A failed item never stops the run.

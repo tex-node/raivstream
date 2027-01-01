@@ -11,6 +11,7 @@
 
 import { prisma } from '@raivstream/database';
 import { getProviderRegistry, summarizeProviderRegistry } from '@raivstream/api';
+import { privateBucketName } from '@raivstream/api/src/lib/privateMedia';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,6 +51,8 @@ export async function GET(): Promise<Response> {
     dependencies: {
       database,
       storage,
+      // False means photo and recording uploads are being refused.
+      privateStorage: { configured: privateBucketName() !== null },
     },
     providers,
   };

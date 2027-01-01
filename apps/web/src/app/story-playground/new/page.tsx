@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { BookOpen, Camera, ChevronRight, Clapperboard, Clock, CloudSun, HeartHandshake, History, ImagePlus, Lamp, Loader2, Mic, Pencil, Plus, Smile, Sparkles, ThumbsDown, ThumbsUp, UserRound, Wand2, X } from 'lucide-react';
+import { BookOpen, Camera, ChevronRight, Clapperboard, Clock, CloudSun, HeartHandshake, History, ImagePlus, Lamp, Loader2, Pencil, Plus, Smile, Sparkles, ThumbsDown, ThumbsUp, UserRound, Wand2, X } from 'lucide-react';
 import { Navbar } from '@/components/layout/Navbar';
 import { MultiShotControls } from '@/components/story/MultiShotControls';
 import { EnableCinematicButton } from '@/components/story/EnableCinematicButton';
@@ -1259,17 +1259,6 @@ export default function StoryPlaygroundPage() {
                 className="min-h-48 w-full resize-none rounded-xl border border-[rgba(233,233,237,0.10)] bg-[rgba(233,233,237,0.04)] p-5 text-2xl font-bold text-[var(--noc-t1)] outline-none transition-colors placeholder:text-[var(--noc-t5)] focus:border-[var(--noc-purple)]"
               />
 
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <button type="button" className="flex min-h-24 items-center justify-center gap-3 rounded-xl border border-dashed border-[rgba(233,233,237,0.12)] bg-[rgba(79,139,214,0.10)] px-4 py-3 text-left font-bold text-[var(--noc-t4)]">
-                  <ImagePlus size={22} />
-                  Add a picture later
-                </button>
-                <button type="button" className="flex min-h-24 items-center justify-center gap-3 rounded-xl border border-dashed border-[rgba(233,233,237,0.12)] bg-[rgba(217,70,168,0.06)] px-4 py-3 text-left font-bold text-[var(--noc-t4)]">
-                  <Mic size={22} />
-                  Voice idea later
-                </button>
-              </div>
-
               <button
                 onClick={startStory}
                 disabled={isBusy || idea.trim().length < 3 || !isSignedIn}
@@ -1588,15 +1577,6 @@ export default function StoryPlaygroundPage() {
                   {editingStory ? 'Done Editing' : 'Edit Story'}
                   <Pencil size={18} />
                 </button>
-                <button className="w-full rounded-xl bg-[linear-gradient(90deg,#d946a8,#b25ad9)] px-5 py-4 text-left font-black text-[var(--noc-t1)]" onClick={() => setMessage('A funnier version tool will be added next.')}>
-                  Make It Funnier
-                </button>
-                <button className="w-full rounded-xl bg-[#d9ccff] px-5 py-4 text-left font-black text-[var(--noc-t1)]" onClick={() => setMessage('A more magical version tool will be added next.')}>
-                  Make It More Magical
-                </button>
-                <button className="w-full rounded-xl bg-[rgba(233,233,237,0.08)] px-5 py-4 text-left font-black text-[var(--noc-t1)]" onClick={() => setMessage('A shorter version tool will be added next.')}>
-                  Shorten
-                </button>
                 <button className="w-full rounded-xl border border-[rgba(233,233,237,0.10)] bg-[rgba(233,233,237,0.04)] px-5 py-4 text-left font-black text-[var(--noc-t1)]" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
                   Read Again
                 </button>
@@ -1787,14 +1767,6 @@ export default function StoryPlaygroundPage() {
                     {isR16 ? 'Tap a card to fix the name or what happens.' : 'Generate a scene image, regenerate it, and keep every version as reference material.'}
                   </p>
                 </div>
-                <button
-                  disabled
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[rgba(233,233,237,0.08)] px-5 py-3 font-black text-[#7a7469] opacity-70"
-                  title="Coming soon"
-                >
-                  <Wand2 size={18} />
-                  Make Pictures
-                </button>
               </div>
 
               <div className="mb-4 max-w-2xl"><LowBalanceWarning /></div>

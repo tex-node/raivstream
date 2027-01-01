@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { creativeProcedure, router } from '../../trpc';
 import { productionPlanService } from '../../lib/creative/production/service';
 import { recoverStuckProductions } from '../../lib/creative/production/runner';
-import { buildLongFilmPlan, LONG_FILM_MAX_SECONDS, LONG_FILM_MIN_SECONDS } from '../../lib/creative/production/longFilm';
+import { planLongFilm, LONG_FILM_MAX_SECONDS, LONG_FILM_MIN_SECONDS } from '../../lib/creative/production/longFilm';
 import { buildRunDiagnostics } from '../../lib/creative/production/diagnostics';
 import { isCreativePreviewEnabled, isCreativeProductionEnabled } from '../../lib/creative/featureFlags';
 import { CreativeError } from '../../lib/creative/shared/errors';
@@ -58,11 +58,13 @@ export const creativeProductionRouter = router({
       });
       if (!project) throw new TRPCError({ code: 'NOT_FOUND', message: 'Creative project not found.' });
 
-      const result = buildLongFilmPlan({
+      const result = await planLongFilm(ctx.prisma, {
         projectType: project.projectType,
         targetSeconds: input.targetSeconds,
         brief: project.brief as never,
         bible: project.bible as never,
+      }).catch((error) => {
+        throw toTrpcError(error, 'The price could not be worked out.');
       });
       if (result.blocked) throw new TRPCError({ code: 'BAD_REQUEST', message: result.blocked });
 
@@ -176,6 +178,17 @@ export const creativeProductionRouter = router({
         return await timedCreative('production.produce', () => productionPlanService.produce(ctx.prisma, { projectId: input.projectId, userId: ctx.user.id }));
       } catch (error) {
         throw toTrpcError(error, 'Production could not start.');
+      }
+    }),
+
+  /** What producing this film will charge, shown before the creator approves or starts it. */
+  estimate: creativeProcedure
+    .input(z.object({ projectId: z.string() }))
+    .query(async ({ ctx, input }) => {
+      try {
+        return await productionPlanService.estimate(ctx.prisma, { projectId: input.projectId, userId: ctx.user.id });
+      } catch (error) {
+        throw toTrpcError(error, 'The price could not be worked out.');
       }
     }),
 

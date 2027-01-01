@@ -108,7 +108,8 @@ export default function CreativeProjectPage() {
           fileName: resolution.file.name,
           contentType: resolution.file.type || 'image/jpeg',
         });
-        await fetch(uploadUrl, { method: 'PUT', body: resolution.file, headers: { 'Content-Type': resolution.file.type || 'image/jpeg' } });
+        const put = await fetch(uploadUrl, { method: 'PUT', body: resolution.file, headers: { 'Content-Type': resolution.file.type || 'image/jpeg' } });
+        if (!put.ok) throw new Error(`Upload failed (${put.status})`);
         const isVideo = resolution.file.type.startsWith('video/');
         await confirmUpload.mutateAsync({ projectId, key, label: 'Product', kind: isVideo ? 'video' : 'image' });
         await projectQuery.refetch();
@@ -168,6 +169,7 @@ export default function CreativeProjectPage() {
             <PlanView plan={plan.plan} />
             {project.status === 'PREVIEW' && (
               <PreviewPanel
+                projectId={projectId}
                 preview={plan.preview}
                 approving={approve.isPending}
                 onApprove={() => approve.mutate({ projectId, status: 'APPROVED' })}
