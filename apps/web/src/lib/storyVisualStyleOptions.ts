@@ -50,3 +50,31 @@ export function stylesForAudience(isR16: boolean): VisualStyleOption[] {
   if (!isR16) return VISUAL_STYLE_OPTIONS;
   return R16_STYLE_ORDER.map((value) => VISUAL_STYLE_OPTIONS.find((o) => o.value === value)!);
 }
+
+export type SavedStoryStyle = {
+  /** What to call a saved style that can no longer be chosen. Null when the style is a current one. */
+  oldLabel: string | null;
+  /** The look new pictures get now. The server makes the same choice. */
+  drawnAs: VisualStyleOption;
+};
+
+const findStyle = (text: string) => VISUAL_STYLE_OPTIONS.find((o) => o.value === text || o.label.toLowerCase() === text.toLowerCase());
+
+/** The name to show for a saved style, or null when none was saved. */
+export function storyStyleName(stored: string | null | undefined, isR16: boolean): string | null {
+  const text = stored?.trim();
+  if (!text) return null;
+  return findStyle(text)?.[isR16 ? 'r16Label' : 'label'] ?? text;
+}
+
+/** Whether the style saved on a story is an old one, and what new pictures use. */
+export function savedStoryStyle(stored: string | null | undefined, { kids, isR16 }: { kids: boolean; isR16: boolean }): SavedStoryStyle {
+  const text = stored?.trim() ?? '';
+  const option = (value: VisualStyleValue) => VISUAL_STYLE_OPTIONS.find((o) => o.value === value)!;
+  const standard = option(kids ? 'CARTOON' : 'STORYBOOK_ILLUSTRATION');
+  if (!text) return { oldLabel: null, drawnAs: standard };
+
+  const known = findStyle(text);
+  if (known && (!kids || R16_STYLE_VALUES.has(known.value))) return { oldLabel: null, drawnAs: known };
+  return { oldLabel: storyStyleName(text, isR16), drawnAs: standard };
+}
