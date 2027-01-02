@@ -47,7 +47,7 @@ export interface MediaProbe {
   durationSeconds: number | null;
 }
 
-async function probeWithFfprobe(filePath: string): Promise<MediaProbe> {
+export async function probeWithFfprobe(filePath: string): Promise<MediaProbe> {
   return new Promise<MediaProbe>((resolve, reject) => {
     const child = spawn('ffprobe', [
       '-v', 'error',
@@ -111,7 +111,7 @@ export function ffmpegWallClockMs(expectedSeconds: number): number {
   return Math.min(FFMPEG_MAX_WALL_MS, Math.max(FFMPEG_MIN_WALL_MS, Math.round(expectedSeconds * 1000 * 8)));
 }
 
-async function runFfmpeg(args: string[], expectedSeconds = 0): Promise<void> {
+export async function runFfmpeg(args: string[], expectedSeconds = 0): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     // D-031: every export ffmpeg gets -t/-fs/-threads inserted in front of its
     // output. Call sites may set a tighter -t; this is the floor, applied once

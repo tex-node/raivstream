@@ -184,7 +184,7 @@ export default function CreativeProjectPage() {
             {project.currentVersionId && (
               <>
                 <ApprovalBar projectId={projectId} currentVersionId={project.currentVersionId} />
-                <OutputPanel projectId={projectId} currentVersionId={project.currentVersionId} />
+                <OutputPanel projectId={projectId} currentVersionId={project.currentVersionId} sceneCount={plan.plan.scenes.length} filmSeconds={plan.plan.totalRuntimeSeconds} />
               </>
             )}
           </>
