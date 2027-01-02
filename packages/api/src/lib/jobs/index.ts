@@ -74,6 +74,12 @@ export async function enqueueStoryExport(exportId: string): Promise<string | nul
   return boss.send(STORY_EXPORT_QUEUE, { exportId });
 }
 
+/** Clip edits share the story queue on purpose: it makes one video at a time, which is what the server can carry. */
+export async function enqueueClipExport(clipExportId: string): Promise<string | null> {
+  const boss = await getBoss();
+  return boss.send(STORY_EXPORT_QUEUE, { clipExportId });
+}
+
 /**
  * pg-boss failures used to print `{}` (2026-11-17), which hid the real cause for months. An Error's `message`,
  * `name` and `stack` are surfaced, and a non-Error payload is JSON-stringified so a nested object cannot vanish.

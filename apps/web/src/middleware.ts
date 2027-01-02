@@ -12,6 +12,7 @@ const PROTECTED_ROUTES = [
   '/subscription',
   '/generate',
   '/director',
+  '/clip-editor',
   '/story-studio',
   '/admin',
   '/notifications',
@@ -45,7 +46,7 @@ const SECURITY_HEADERS: Record<string, string> = {
 // Routes that are not appropriate for the kids (R16) subdomain
 // /library is blocked here to make "no library on R16" enforced intent rather
 // than a convention: publishing on R16 happens in the project workspace.
-const R16_BLOCKED_ROUTES = ['/generate', '/director', '/story-studio', '/upload', '/credits', '/pricing', '/analytics', '/settings', '/subscription', '/admin', '/create', '/projects', '/avatar', '/series', '/studio', '/library'];
+const R16_BLOCKED_ROUTES = ['/generate', '/director', '/clip-editor', '/story-studio', '/upload', '/credits', '/pricing', '/analytics', '/settings', '/subscription', '/admin', '/create', '/projects', '/avatar', '/series', '/studio', '/library'];
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;

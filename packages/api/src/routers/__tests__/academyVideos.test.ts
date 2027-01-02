@@ -1,5 +1,12 @@
 /** Handing in a finished video, and what a teacher then sees (gap C1). */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Private videos open through a link that expires; this stands in for the real storage.
+vi.mock('../../lib/privateMedia', async (original) => ({
+  ...await original<object>(),
+  openPrivateMedia: async (value: string) => value.replace('raiv-private:///', 'https://signed/'),
+}));
+
 import { academyRouter } from '../academy';
 
 const day = (n: number) => new Date(Date.UTC(2027, 0, n));
@@ -61,6 +68,11 @@ beforeEach(() => {
     creativeOutput: [{ id: 'f1', format: 'PORTRAIT', status: 'READY', assetUrl: 'https://cdn/f1.mp4', project: { userId: 'ada', title: 'Shea butter' }, createdAt: day(4) }],
     storyVideoExport: [{ id: 'e1', userId: 'ada', status: 'READY', assetUrl: 'https://cdn/e1.mp4', project: { title: 'Max' }, createdAt: day(3) }],
     movieAsset: [{ id: 'm1', status: 'READY', publicUrl: 'https://cdn/m1.mp4', versionNumber: 2, project: { userId: 'ada', title: 'Max' }, createdAt: day(2) }],
+    clipEditExport: [
+      { id: 'c1', userId: 'ada', status: 'READY', fileRef: 'raiv-private:///c1.mp4', edit: { title: 'Market day' }, createdAt: day(8) },
+      { id: 'c2', userId: 'ada', status: 'GENERATING', fileRef: null, edit: { title: 'Unfinished' }, createdAt: day(9) },
+      { id: 'c3', userId: 'bola', status: 'READY', fileRef: 'raiv-private:///c3.mp4', edit: { title: 'Not hers' }, createdAt: day(9) },
+    ],
   };
 });
 
@@ -70,7 +82,7 @@ describe('handing in a video', () => {
   it('lists the student’s own finished videos from every tool, newest first', async () => {
     const videos = await as('ada').listStudentVideos();
     expect(videos.map((video) => [video.ref, video.title])).toEqual([
-      ['generated:g1', 'Talking avatar'], ['film:f1', 'Shea butter (upright)'], ['story:e1', 'Max'], ['movie:m1', 'Max (movie 2)'], ['upload:v1', 'My UGC'],
+      ['edit:c1', 'Market day'], ['generated:g1', 'Talking avatar'], ['film:f1', 'Shea butter (upright)'], ['story:e1', 'Max'], ['movie:m1', 'Max (movie 2)'], ['upload:v1', 'My UGC'],
     ]);
     expect(await as('ada', true).listStudentVideos()).toEqual([]);
   });
@@ -82,7 +94,15 @@ describe('handing in a video', () => {
     await expect(as('bola').getSubmission({ submissionId: 'sub1' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
-  it.each(['upload:v3', 'upload:v2', 'generated:g4', 'generated:g2', 'constructor:x', 'https://example.com/a.mp4'])('refuses %s', async (ref) => {
+  it('opens an edited video for the teacher without storing or showing its private reference', async () => {
+    await handIn('edit:c1');
+    expect(submissions[0].submittedAssetId).toBe('edit:c1');
+    const seen = await as('teacher').getSubmission({ submissionId: 'sub1' });
+    expect(seen).toMatchObject({ video: { title: 'Market day', url: 'https://signed/c1.mp4' } });
+    expect(JSON.stringify(seen)).not.toContain('raiv-private');
+  });
+
+  it.each(['edit:c2', 'edit:c3', 'upload:v3', 'upload:v2', 'generated:g4', 'generated:g2', 'constructor:x', 'https://example.com/a.mp4'])('refuses %s', async (ref) => {
     await expect(handIn(ref)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(submissions).toEqual([]);
   });

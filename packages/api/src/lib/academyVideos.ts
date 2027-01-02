@@ -5,6 +5,7 @@
  * opened, always as the student's own, so a deleted or rejected video stops playing for the teacher.
  */
 
+import { openPrivateMedia } from './privateMedia';
 import { MODEL_META, type SupportedModel } from './generators';
 
 export type AcademyVideo = {
@@ -72,9 +73,20 @@ const SOURCES: Record<string, Source> = {
     select: { versionNumber: true, publicUrl: true, project: { select: { title: true } } },
     read: (row) => ({ title: `${row.project.title} (movie ${row.versionNumber})`, madeIn: 'Story Playground', url: row.publicUrl, thumbnailUrl: null }),
   },
+  edit: {
+    table: 'clipEditExport',
+    where: (userId) => ({ userId, status: 'READY', fileRef: { not: null } }),
+    select: { fileRef: true, edit: { select: { title: true } } },
+    read: (row) => ({ title: row.edit.title, madeIn: 'Clip editor', url: row.fileRef, thumbnailUrl: null }),
+  },
 };
 
-const toVideo = (name: string, row: any): AcademyVideo => ({ ref: `${name}:${row.id}`, createdAt: row.createdAt, ...SOURCES[name]!.read(row) });
+/** Null when a private video cannot be opened, which reads the same as one that is gone. */
+async function toVideo(name: string, row: any): Promise<AcademyVideo | null> {
+  const video = SOURCES[name]!.read(row);
+  const url = await openPrivateMedia(video.url).catch(() => null);
+  return url ? { ref: `${name}:${row.id}`, createdAt: row.createdAt, ...video, url } : null;
+}
 
 /** The newest finished videos from every source, newest first. */
 export async function listAcademyVideos(prisma: any, userId: string, limit = 50): Promise<AcademyVideo[]> {
@@ -85,9 +97,9 @@ export async function listAcademyVideos(prisma: any, userId: string, limit = 50)
       take: limit,
       select: { id: true, createdAt: true, ...source.select },
     });
-    return rows.map((row: any) => toVideo(name, row));
+    return Promise.all(rows.map((row: any) => toVideo(name, row)));
   }));
-  return lists.flat().sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, limit);
+  return lists.flat().filter((video): video is AcademyVideo => video !== null).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, limit);
 }
 
 /** One video, only if it still exists and belongs to `userId`. */

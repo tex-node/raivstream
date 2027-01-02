@@ -9,6 +9,8 @@
  * moment and gets a link that stops working after PRIVATE_LINK_SECONDS.
  */
 
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { getR2Client } from './r2';
@@ -58,6 +60,15 @@ export async function createPrivateUpload(key: string, contentType: string): Pro
     { expiresIn: UPLOAD_LINK_SECONDS },
   );
   return { uploadUrl, ref: privateRef(key) };
+}
+
+/** Puts a finished file made on the server into private storage. Read from disk as it is sent. */
+export async function savePrivateFile(key: string, file: string, contentType = 'video/mp4'): Promise<void> {
+  const Bucket = requirePrivateBucket();
+  const { size } = await stat(file);
+  await getR2Client().send(new PutObjectCommand({
+    Bucket, Key: key, Body: createReadStream(file), ContentLength: size, ContentType: contentType,
+  }));
 }
 
 /**
