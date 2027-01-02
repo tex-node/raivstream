@@ -119,7 +119,9 @@ export interface ChapteredRenderInput {
    * Background score for the finished film (2026-12-14). Applied once, after concatenation: putting it on each chapter would
    * restart the music every ninety seconds.
    */
-  backgroundMusicUrl?: string;
+  backgroundMusicUrl?: string | null;
+  /** See `renderOutputDerivative`: set for a narrated film, where some scenes may have no narration. */
+  allowUnnarratedScenes?: boolean;
 }
 
 export interface ChapteredRenderResult {
@@ -149,6 +151,7 @@ export async function renderChapteredDerivative(
       projectId: chapterInput.projectId,
       creatorHandle: chapterInput.creatorHandle,
       omitEndCard: true,
+      allowUnnarratedScenes: input.allowUnnarratedScenes,
     },
     renderDeps,
   ));
@@ -183,24 +186,16 @@ export async function renderChapteredDerivative(
 
   if (chapterResults.length === 0) throw new Error('A chaptered film needs at least one chapter.');
 
-  // One chapter is a film already — concatenating it would only copy the file.
-  if (chapterResults.length === 1) {
-    return {
-      assetUrl: chapterResults[0].assetUrl,
-      endCardApplied: false,
-      durationSeconds: chapterResults[0].durationSeconds ?? null,
-      chapterUrls: [chapterResults[0].assetUrl],
-      chapterCount: 1,
-    };
-  }
-
   const concatChapters = deps.concatChapters ?? defaultConcatChapters(renderDeps);
   const batches = planChapterBatches(chapterResults.length, chapterBatchSize());
 
   // One batch (or a handful of chapters): concatenate once. More than that: concatenate each batch, then concatenate the
   // batch films. The final file is the same either way; the difference is that no single concat has to hold twenty files.
-  let film: { assetUrl: string; durationSeconds: number };
-  if (batches.length <= 1) {
+  let film: { assetUrl: string; durationSeconds?: number | null };
+  if (chapterResults.length === 1) {
+    // One chapter is a film already — concatenating it would only copy the file. It still needs its music, below.
+    film = chapterResults[0]!;
+  } else if (batches.length <= 1) {
     film = await concatChapters({
       chapterUrls: chapterResults.map((result) => result.assetUrl),
       r2Prefix: input.r2Prefix,
@@ -220,7 +215,7 @@ export async function renderChapteredDerivative(
   // The score goes on once, here, after the film exists. On each chapter it would restart every ninety seconds.
   let finalUrl = film.assetUrl;
   if (input.backgroundMusicUrl) {
-    const muxed = await (deps.muxScore ?? defaultMuxScore(renderDeps))({
+    const muxed = await (deps.muxScore ?? scoreMuxer(renderDeps))({
       filmUrl: finalUrl,
       scoreUrl: input.backgroundMusicUrl,
       r2Prefix: input.r2Prefix,
@@ -231,7 +226,7 @@ export async function renderChapteredDerivative(
   return {
     assetUrl: finalUrl,
     endCardApplied: false,
-    durationSeconds: film.durationSeconds,
+    durationSeconds: film.durationSeconds ?? null,
     chapterUrls: chapterResults.map((result) => result.assetUrl),
     chapterCount: chapterResults.length,
   };
@@ -277,7 +272,7 @@ export function buildScoreMuxArgs(input: {
 }
 
 /** Download film + score, mix them, verify the film's duration survives, and upload the scored film. */
-function defaultMuxScore(renderDeps: OutputRenderDeps) {
+export function scoreMuxer(renderDeps: OutputRenderDeps) {
   return async (input: { filmUrl: string; scoreUrl: string; r2Prefix: string }): Promise<{ assetUrl: string }> => {
     const doFetch = renderDeps.fetch ?? fetch;
     const doFfmpeg = renderDeps.ffmpeg ?? (async (args: string[]) => {

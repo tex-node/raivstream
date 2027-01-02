@@ -18,8 +18,8 @@ import { ASSEMBLY_STALE_MS } from '../jobs/productionWorker';
 import type { CreativeProductionPlanState } from '../production/plan';
 import { deriveOutput, type OutputDerivation, type OutputFormat } from './derivation';
 import { renderOutputDerivative, type OutputRenderDeps, type RenderScene } from './render';
-import { renderChapteredDerivative, shouldChapterScenes } from './chapteredRender';
-import { groupIntoChapters } from '../production/longFilm';
+import { renderChapteredDerivative, scoreMuxer, shouldChapterScenes, type ChapteredRenderDeps } from './chapteredRender';
+import { groupIntoChapters, type LongFilmChapter } from '../production/longFilm';
 
 export interface OutputState {
   id: string;
@@ -96,14 +96,23 @@ export class OutputService {
         if (asset.kind === 'IMAGE' && asset.assetUrl) entry.stillUrl = asset.assetUrl;
         byScene.set(asset.sceneId, entry);
       }
+      const sound = await this.filmSound(prisma, input.projectId, plan);
       const scenes: RenderScene[] = (plan?.scenes ?? [])
-        .map((scene) => ({ sceneId: scene.sceneId, ...(byScene.get(scene.sceneId) ?? {}) }))
+        .map((scene) => ({ sceneId: scene.sceneId, ...(byScene.get(scene.sceneId) ?? {}), audioUrl: sound.narration.get(scene.sceneId) ?? null }))
         .filter((scene) => scene.videoUrl || scene.stillUrl);
 
       const derivation = deriveOutput(row.format as OutputFormat, row.durationSeconds, plan?.totalRuntimeSeconds ?? 30);
       const creatorHandle = await this.ownerHandle(prisma, input.projectId);
-      const rendered = await renderOutputDerivative(
-        { scenes, derivation, r2Prefix: `creative/${input.projectId}/outputs/${row.id}`, creatorHandle },
+      // A long narrated film is rendered in chapters, like the main film: one pass over all of it would hit the length limit.
+      const kept = new Set(scenes.map((scene) => scene.sceneId));
+      const chapters = plan && sound.narration.size > 0 && shouldChapterScenes(scenes.length)
+        ? (plan.chapters ?? groupIntoChapters(plan.scenes))
+          .map((chapter) => ({ ...chapter, sceneIds: chapter.sceneIds.filter((id) => kept.has(id)) }))
+          .filter((chapter) => chapter.sceneIds.length > 0)
+        : null;
+      const rendered = await this.renderWithSound(
+        { scenes, chapters, musicUrl: sound.musicUrl, derivation, r2Prefix: `creative/${input.projectId}/outputs/${row.id}`, projectId: input.projectId, creatorHandle },
+        {},
         deps,
       );
       await prisma.creativeOutput.update({
@@ -267,12 +276,11 @@ export class OutputService {
       const creatorHandle = await this.ownerHandle(prisma, input.projectId);
       // Long plans render in chapters (10.1): each chapter is a checkpoint of at most 90 s of footage, and the film is one
       // stream-copy concatenation of them. Short plans keep the single-pass path unchanged.
-      const rendered = shouldChapterScenes(scenes.length)
-        ? await renderChapteredDerivative(
+      const rendered = await this.renderWithSound(
           {
             scenes,
             // The plan's persisted chapters are the ones the creator was priced against; recompute only for older plans.
-            chapters: input.plan.chapters ?? groupIntoChapters(input.plan.scenes),
+            chapters: shouldChapterScenes(scenes.length) ? input.plan.chapters ?? groupIntoChapters(input.plan.scenes) : null,
             derivation,
             r2Prefix: `creative/${input.projectId}/outputs/${row.id}`,
             projectId: input.projectId,
@@ -280,7 +288,7 @@ export class OutputService {
             // Resume: chapters rendered by an earlier attempt are reused, so a 30-minute film that failed at chapter 14
             // starts at chapter 14 instead of re-rendering (and re-buying) thirteen chapters.
             existingChapterUrls: input.plan.chapterFilmUrls ?? {},
-            backgroundMusicUrl: input.plan.scoreUrl,
+            musicUrl: input.plan.scoreUrl,
           },
           {
             // Persist each finished chapter into the plan as it lands. The plan row is the only durable place the assembler
@@ -295,10 +303,6 @@ export class OutputService {
                 });
             },
           },
-          deps,
-        )
-        : await renderOutputDerivative(
-          { scenes, derivation, r2Prefix: `creative/${input.projectId}/outputs/${row.id}`, creatorHandle },
           deps,
         );
       await prisma.creativeOutput.update({
@@ -333,6 +337,53 @@ export class OutputService {
 
     const outputId = row.id;
     return { assembled: true, blocked: false, blockedScenes: [], outputId };
+  }
+
+  /**
+   * The film's narration and music. Both are often added after the version was saved, so the current plan is read too. A
+   * voice is used only if its words still match the version being rendered.
+   */
+  private async filmSound(
+    prisma: PrismaClient,
+    projectId: string,
+    plan: CreativeProductionPlanState | undefined,
+  ): Promise<{ narration: Map<string, string>; musicUrl: string | null }> {
+    const row = await prisma.creativeProductionPlan.findUnique({ where: { projectId }, select: { plan: true } });
+    const current = row?.plan as unknown as CreativeProductionPlanState | undefined;
+    const narration = new Map<string, string>();
+    for (const scene of plan?.scenes ?? []) {
+      const voiced = current?.scenes?.find((entry) => entry.sceneId === scene.sceneId && entry.narration === scene.narration);
+      const url = scene.narrationUrl ?? voiced?.narrationUrl;
+      if (url) narration.set(scene.sceneId, url);
+    }
+    return { narration, musicUrl: plan?.scoreUrl ?? current?.scoreUrl ?? null };
+  }
+
+  /** Render a whole film with its narration and, underneath, its music: in chapters when given, otherwise in one pass. */
+  private async renderWithSound(
+    input: {
+      scenes: RenderScene[];
+      chapters: LongFilmChapter[] | null;
+      musicUrl?: string | null;
+      derivation: OutputDerivation;
+      r2Prefix: string;
+      projectId: string;
+      creatorHandle: string | null;
+      existingChapterUrls?: Record<string, string>;
+    },
+    chapterDeps: ChapteredRenderDeps,
+    deps: OutputRenderDeps,
+  ): Promise<{ assetUrl: string; durationSeconds?: number | null }> {
+    const { chapters, musicUrl, projectId, existingChapterUrls, ...film } = input;
+    const allowUnnarratedScenes = film.scenes.some((scene) => scene.audioUrl);
+    if (chapters) {
+      return renderChapteredDerivative({ ...film, chapters, projectId, existingChapterUrls, backgroundMusicUrl: musicUrl, allowUnnarratedScenes }, chapterDeps, deps);
+    }
+    const rendered = await renderOutputDerivative({ ...film, allowUnnarratedScenes }, deps);
+    if (!musicUrl) return rendered;
+    // The same mixer a long film uses, so the music sits at the same level whatever the film's length.
+    const scored = await scoreMuxer(deps)({ filmUrl: rendered.assetUrl, scoreUrl: musicUrl, r2Prefix: film.r2Prefix });
+    return { ...rendered, assetUrl: scored.assetUrl };
   }
 
   /** The project owner's public handle for end-card attribution (fail-soft). */
