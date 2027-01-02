@@ -20,15 +20,15 @@ vi.mock('node:child_process', async (importOriginal) => ({
   },
 }));
 
-async function addMusic() {
+async function addMusic(sceneIds = ['S1', 'S2']) {
   // The shared test setup may already have loaded the renderer with the real ffprobe.
   vi.resetModules();
   const { renderChapteredDerivative } = await import('../chapteredRender');
   const ffmpeg = vi.fn(async (args: string[]) => { await writeFile(args.at(-1)!, 'scored'); });
   const result = await renderChapteredDerivative(
     {
-      scenes: ['S1', 'S2'].map((sceneId) => ({ sceneId, videoUrl: `https://cdn/${sceneId}.mp4` })),
-      chapters: ['S1', 'S2'].map((sceneId, index) => ({
+      scenes: sceneIds.map((sceneId) => ({ sceneId, videoUrl: `https://cdn/${sceneId}.mp4` })),
+      chapters: sceneIds.map((sceneId, index) => ({
         index, sceneIds: [sceneId], startSeconds: index * 90, endSeconds: index * 90 + 90, runtimeSeconds: 90,
       })),
       derivation: { targetWidth: 720, targetHeight: 1280, declaredDurationSeconds: 180 } as never,
@@ -60,6 +60,12 @@ describe('adding music to a finished long film', () => {
     const { command } = await addMusic();
     expect(command).toContain('-map 1:a:0');
     expect(command).not.toContain('amix');
+  });
+
+  it('adds the music to a film of a single chapter', async () => {
+    ffprobe.streams = ['video', 'audio'];
+    const { result } = await addMusic(['S1']);
+    expect(result.assetUrl).toBe('https://cdn/creative/p1/outputs/o1/film-scored.mp4');
   });
 
   it('never starts a mix it cannot bound', async () => {

@@ -466,6 +466,35 @@ export interface RenderScene {
   audioUrl?: string | null;
 }
 
+const SCENE_AUDIO_FORMAT = 'aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo';
+/** How long a picture with no measurable length stays on screen. */
+const STILL_SECONDS = 5;
+
+/** One scene of a narrated film that has no narration itself: the clip at its own length, with its own sound or silence. */
+export function buildUnnarratedSceneArgs(opts: {
+  clipPath: string;
+  clipHasAudio: boolean;
+  seconds: number;
+  width: number;
+  height: number;
+  outputPath: string;
+}): string[] {
+  const { clipPath, clipHasAudio, seconds, width: W, height: H, outputPath } = opts;
+  return [
+    '-stream_loop', '-1', '-i', clipPath,
+    ...(clipHasAudio ? ['-i', clipPath] : ['-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000']),
+    '-filter_complex',
+      `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=30,settb=AVTB[v];` +
+      `[1:a]${SCENE_AUDIO_FORMAT},apad[a]`,
+    '-map', '[v]', '-map', '[a]',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-b:a', '128k',
+    '-fs', String(FFMPEG_MAX_FILE_SIZE_SCENE),
+    '-t', seconds.toFixed(3),
+    outputPath,
+  ];
+}
+
 export async function renderOutputDerivative(
   input: {
     scenes: RenderScene[];
@@ -486,6 +515,11 @@ export async function renderOutputDerivative(
      * the card once, to the concatenated film — a card on every chapter would put one every ninety seconds.
      */
     omitEndCard?: boolean;
+    /**
+     * Accept scenes with no narration in a narrated film. They keep their own length and sound, or silence, and every scene
+     * gets the same audio format, so chapters can be joined without re-encoding.
+     */
+    allowUnnarratedScenes?: boolean;
   },
   deps: OutputRenderDeps = {},
 ): Promise<{ assetUrl: string; endCardApplied: boolean; durationSeconds?: number | null }> {
@@ -529,13 +563,13 @@ export async function renderOutputDerivative(
   };
 
   try {
-    const hasAudio = input.scenes.some((s) => s.audioUrl);
+    const hasAudio = input.allowUnnarratedScenes || input.scenes.some((s) => s.audioUrl);
 
     // ── Audio mux path (educational: per-scene loop+mux then concat) ──────────
     if (hasAudio) {
       // All scenes must have audio when any do — validated upstream but checked here.
       const missingAudio = input.scenes.filter((s) => !s.audioUrl).map((s) => s.sceneId);
-      if (missingAudio.length > 0) {
+      if (missingAudio.length > 0 && !input.allowUnnarratedScenes) {
         throw new Error(`Audio mux mode requires all scenes to have audioUrl. Missing: ${missingAudio.join(', ')}`);
       }
 
@@ -550,6 +584,21 @@ export async function renderOutputDerivative(
         const vResp = await doFetch(videoSrc);
         if (!vResp.ok) throw new Error(`Failed to fetch video for scene ${scene.sceneId} (${vResp.status})`);
         await writeFile(vFile, Buffer.from(await vResp.arrayBuffer()));
+
+        if (!scene.audioUrl) {
+          const sceneOut = path.join(dir, `scene-${i}.mp4`);
+          const probe = await doProbe(vFile).catch(() => ({ hasAudioStream: false, durationSeconds: null }) as MediaProbe);
+          await doFfmpeg(buildUnnarratedSceneArgs({
+            clipPath: vFile,
+            clipHasAudio: probe.hasAudioStream,
+            seconds: probe.durationSeconds || STILL_SECONDS,
+            width: W,
+            height: H,
+            outputPath: sceneOut,
+          }));
+          sceneParts.push(sceneOut);
+          continue;
+        }
 
         // Download narration audio
         const aFile = path.join(dir, `a-${i}.bin`);
@@ -587,7 +636,7 @@ export async function renderOutputDerivative(
             '-i', aFile,
             '-filter_complex',
               `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=30,settb=AVTB[v];` +
-              `[1:a]volume=1[na];[2:a]volume=1[nr];[na][nr]amix=inputs=2:duration=longest:normalize=0[aout]`,
+              `[1:a]volume=1[na];[2:a]volume=1[nr];[na][nr]amix=inputs=2:duration=longest:normalize=0${input.allowUnnarratedScenes ? `,${SCENE_AUDIO_FORMAT}` : ''}[aout]`,
             '-map', '[v]',
             '-map', '[aout]',
             '-c:v', 'libx264',
@@ -608,6 +657,7 @@ export async function renderOutputDerivative(
             '-filter_complex', `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=30,settb=AVTB[v]`,
             '-map', '[v]',
             '-map', '1:a',
+            ...(input.allowUnnarratedScenes ? ['-af', SCENE_AUDIO_FORMAT] : []),
             '-c:v', 'libx264',
             '-preset', 'ultrafast',
             '-pix_fmt', 'yuv420p',

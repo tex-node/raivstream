@@ -87,6 +87,7 @@ describe('creative output service', () => {
         findMany: async () => outputs.map((o) => ({ ...o })),
         update: async ({ where, data }: any) => { const row = outputs.find((o) => o.id === where.id); Object.assign(row, data); return row; },
       },
+      creativeProductionPlan: { findUnique: async () => ({ plan: PLAN }) },
       __outputs: outputs,
       __produced: producedAssets,
     };
@@ -136,6 +137,41 @@ describe('creative output service', () => {
     expect(final.assetUrl).toBe('r2://output.mp4');
     expect(prisma.__produced.length).toBe(2); // originals untouched
     expect(prisma.__outputs[0].status).toBe('READY');
+  });
+
+  it('gives every shape the narration and music added after the version was approved', async () => {
+    const prisma = prismaMock();
+    const { version } = await new DirectorService().direct(prisma as never, { projectId: 'p1', userId: 'u1', instruction: 'Make it more cinematic.' });
+    await new ApprovalService().decide(prisma as never, { projectId: 'p1', versionId: version.id, kind: 'CREATIVE', decision: 'approve' });
+    const made = prisma.__produced.map((asset: any) => asset.sceneId);
+    const plan = (version as any).snapshot.plan;
+    const voiced = plan.scenes.map((scene: any) => ({ ...scene, narrationUrl: `r2://voice-${scene.sceneId}` }));
+    prisma.creativeProductionPlan.findUnique = async () => ({ plan: { ...plan, scenes: voiced, scoreUrl: 'r2://music' } });
+    const service = new OutputService();
+    const { output } = await service.derive(prisma as never, { projectId: 'p1', versionId: version.id, format: 'LANDSCAPE' });
+
+    const fetched: string[] = [];
+    const final = await service.render(prisma as never, { projectId: 'p1', outputId: output.id }, {
+      fetch: async (url: string) => { fetched.push(url); return new Response('media'); },
+      ffmpeg: async (args: string[]) => { await writeFile(args[args.length - 1]!, 'media'); },
+      probe: async () => ({ hasAudioStream: true, durationSeconds: 5 }),
+      upload: async (_buffer: Buffer, key: string) => `r2://${key}`,
+    } as never);
+
+    expect(final).toMatchObject({ status: 'READY', assetUrl: expect.stringContaining('film-scored.mp4') });
+    for (const sceneId of made) expect(fetched).toContain(`r2://voice-${sceneId}`);
+    expect(fetched).toContain('r2://music');
+
+    // A line rewritten since the version was approved is not read over the old picture.
+    prisma.creativeProductionPlan.findUnique = async () => ({ plan: { ...plan, scenes: voiced.map((scene: any) => ({ ...scene, narration: 'Rewritten.' })) } });
+    fetched.length = 0;
+    await service.render(prisma as never, { projectId: 'p1', outputId: output.id }, {
+      fetch: async (url: string) => { fetched.push(url); return new Response('media'); },
+      ffmpeg: async (args: string[]) => { await writeFile(args[args.length - 1]!, 'media'); },
+      probe: async () => ({ hasAudioStream: false, durationSeconds: 5 }),
+      upload: async (_buffer: Buffer, key: string) => `r2://${key}`,
+    } as never);
+    expect(fetched.some((url) => url.includes('voice-'))).toBe(false);
   });
 
   it('a failed render marks the output FAILED and never mutates the originals', async () => {
