@@ -405,6 +405,41 @@ describe('class credits (real database)', () => {
     });
   });
 
+  it('every ledger adds up after each movement: top-up, spend, refund, end of class, late refund', async () => {
+    const check = async (expected: { teacher: number; pool: number; used: number }) => {
+      const row = await pool();
+      const poolSum = await db.academyCreditEntry.aggregate({ where: { poolId: row.id }, _sum: { amount: true } });
+      const spent = await db.academyCreditEntry.aggregate({
+        where: { poolId: row.id, studentId: ada, type: { in: ['SPEND', 'REFUND'] } }, _sum: { amount: true },
+      });
+      const personal = async (userId: string) =>
+        (await db.creditTransaction.aggregate({ where: { userId }, _sum: { amount: true } }))._sum.amount;
+      const used = (await db.academyCreditAllowance.findUnique({ where: { poolId_studentId: { poolId: row.id, studentId: ada } } }))?.used ?? 0;
+      expect({ teacher: await own(teacher), pool: row.balance, used }).toEqual(expected);
+      expect(await personal(teacher)).toBe(expected.teacher);
+      expect(poolSum._sum.amount).toBe(expected.pool);
+      expect(0 - (spent._sum.amount ?? 0)).toBe(expected.used);
+      expect([await own(ada), await personal(ada)]).toEqual([OWN, OWN]);
+      // Nothing is made or lost: what left the instructor is in the pool or was spent.
+      expect(expected.teacher + expected.pool + expected.used).toBe(OWN);
+    };
+    const refund = (k: string) =>
+      refundCredits(db, ada, COST, FEATURE, `ref-${k}`, 'Refund: picture failed', creditKeys.sceneImage.refund(k));
+    await topUp(500);
+    await check({ teacher: 500, pool: 500, used: 0 });
+    await limit(ada, 300);
+    await check({ teacher: 500, pool: 500, used: 0 });
+    await inClass(ada).charge({ key: 'one', projectId: 'p' });
+    await inClass(ada).charge({ key: 'two', projectId: 'p' });
+    await check({ teacher: 500, pool: 340, used: 160 });
+    await refund('one');
+    await check({ teacher: 500, pool: 420, used: 80 });
+    await app(teacher).classCredits.close({ classId });
+    await check({ teacher: 920, pool: 0, used: 80 });
+    await refund('two');
+    await check({ teacher: 1_000, pool: 0, used: 0 });
+  });
+
   describe('ending', () => {
     it('returns what is left once, and nobody can spend after', async () => {
       await topUp(500);
