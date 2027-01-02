@@ -10,6 +10,7 @@
  * allowing unlimited traffic.
  */
 
+import { createHash } from 'node:crypto';
 import { BUCKETS, checkLimit, type BucketName } from '@raivstream/api/src/lib/resilience/rateLimit';
 
 /** Buckets this adapter is allowed to use (long-window credential limits). */
@@ -18,6 +19,7 @@ const ROUTE_BUCKETS: ReadonlySet<BucketName> = new Set<BucketName>([
   'authRegister',
   'authRefresh',
   'authGoogleLogin',
+  'authPasswordReset',
 ]);
 
 /** Extract the real client IP from a Next.js Request. */
@@ -30,19 +32,28 @@ export function getClientIp(req: Request): string {
 /**
  * Check the bucket for this request. Returns a 429 `Response` when the caller is
  * over the limit, or `null` to continue.
+ *
+ * Counts per client IP, or per email address when `email` is given. The address
+ * is hashed for the key and left out of the log.
  */
-export async function rateLimitRoute(req: Request, bucket: BucketName): Promise<Response | null> {
+export async function rateLimitRoute(
+  req: Request,
+  bucket: BucketName,
+  email?: string,
+): Promise<Response | null> {
   if (!ROUTE_BUCKETS.has(bucket)) {
     throw new Error(`rateLimitRoute does not accept bucket "${bucket}"`);
   }
 
-  const ip = getClientIp(req);
-  const result = await checkLimit(`ip:${ip}`, bucket);
+  const key = email
+    ? `email:${createHash('sha256').update(email).digest('hex')}`
+    : `ip:${getClientIp(req)}`;
+  const result = await checkLimit(key, bucket);
   if (result.allowed) return null;
 
   // Credential endpoints are the most abuse-relevant surface, so a hit is
   // logged here; the tRPC middleware logs its own rejections.
-  console.warn(`[ratelimit] exceeded bucket=${bucket} key=ip:${ip} retryAfterMs=${result.retryAfterMs}`);
+  console.warn(`[ratelimit] exceeded bucket=${bucket} key=${email ? 'email' : key} retryAfterMs=${result.retryAfterMs}`);
 
   return new Response(
     JSON.stringify({ error: 'Too many requests — please try again later' }),

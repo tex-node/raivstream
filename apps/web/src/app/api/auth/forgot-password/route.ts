@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@raivstream/database';
 import { requestPasswordReset } from '@raivstream/api/src/lib/authService';
+import { rateLimitRoute } from '@/lib/rateLimit';
 import { emailMode, sendPasswordResetEmail } from '@/lib/passwordResetEmail';
 
 /**
@@ -17,12 +18,21 @@ const unavailable = () => NextResponse.json(
 
 export async function POST(req: Request) {
   try {
+    // 5 requests per 15 minutes per connection
+    const limited = await rateLimitRoute(req, 'authPasswordReset');
+    if (limited) return limited;
+
     const body = await req.json() as { email?: string };
     const email = (body.email ?? '').trim().toLowerCase();
 
     if (!email || !email.includes('@')) {
       return NextResponse.json({ error: 'A valid email is required' }, { status: 400 });
     }
+
+    // And per address, so one inbox cannot be filled from many connections. Counted before
+    // the account lookup, so an unknown address is limited in the same way.
+    const addressLimited = await rateLimitRoute(req, 'authPasswordReset', email);
+    if (addressLimited) return addressLimited;
 
     // Checked before the account lookup, so the answer is the same for every address.
     if (emailMode() === 'disabled') {
