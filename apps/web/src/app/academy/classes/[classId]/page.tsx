@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { trpc } from '@/lib/trpc';
+import { ClassCreditsCard } from '@/components/academy/ClassCreditsCard';
 import { AcademyShell, Card, EmptyState, dateLabel, statusLabel } from '../../AcademyShell';
 
 export default function AcademyClassPage() {
@@ -100,6 +101,7 @@ export default function AcademyClassPage() {
         </div>
 
         <div className="space-y-5">
+          <ClassCreditsCard classId={classId} instructorId={data.instructorId} viewerRole={data.viewerRole} />
           <Card>
             <p className="text-sm font-black uppercase text-[var(--noc-blue)]">Class Roster</p>
             <h2 className="text-2xl font-black">{activeStudents.length} Students{teachingAssistants.length > 0 ? ` · ${teachingAssistants.length} TA` : ''}</h2>

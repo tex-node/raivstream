@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@raivstream/database';
 import { creditKeys } from './idempotencyKeys';
+import { hasClassCredits } from '../classCredits/pool';
 
 /**
  * The charge attempt for a production asset (2026-11-05).
@@ -20,6 +21,14 @@ export async function nextChargeAttempt(prisma: PrismaClient, assetId: string): 
     where: { idempotencyKey: { startsWith: prefix } },
     select: { idempotencyKey: true },
   })) as Array<{ idempotencyKey: string | null }>;
+
+  // A class pool may have paid for some of them, and those charges are in its ledger instead.
+  if (hasClassCredits(prisma)) {
+    rows.push(...(await prisma.academyCreditEntry.findMany({
+      where: { idempotencyKey: { startsWith: prefix } },
+      select: { idempotencyKey: true },
+    })));
+  }
 
   const attempts = rows
     .map((row) => Number(String(row.idempotencyKey ?? '').split(':').pop()))

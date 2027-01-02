@@ -30,6 +30,7 @@ enum CreditTxType {
   USAGE     // spent credits on a feature
   BONUS     // promotional / gift credits
   REFUND    // credits returned (e.g. failed generation)
+  TRANSFER  // moved between a person's own balance and a class pool; neither bought nor used
 }
 
 enum VideoStatus {
@@ -1074,6 +1075,81 @@ model AcademyClassMembership {
   @@index([userId])
   @@index([status])
   @@map("academy_class_memberships")
+}
+
+/// One credit pool per class. `classId` and `ownerId` are plain references, not foreign keys: this is a money
+/// record, and deleting a class or an account must not delete the history of where its credits went.
+model AcademyCreditPool {
+  id        String    @id @default(cuid())
+  classId   String    @unique
+  ownerId   String // the instructor who pays in, and who unused credits go back to
+  status    String    @default("OPEN") // OPEN | CLOSED
+  balance   Int       @default(0) // never negative: see the CHECK in the migration
+  version   Int       @default(0) // bumped to take the row lock, so every pool change is serialised
+  closedAt  DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  allowances AcademyCreditAllowance[]
+  entries    AcademyCreditEntry[]
+
+  @@index([ownerId])
+  @@map("academy_credit_pools")
+}
+
+/// How much one student may spend from the pool. A limit, not a separate pot: unused allowance never leaves the pool.
+model AcademyCreditAllowance {
+  id           String            @id @default(cuid())
+  poolId       String
+  pool         AcademyCreditPool @relation(fields: [poolId], references: [id], onDelete: Cascade)
+  studentId    String
+  creditLimit  Int               @default(0)
+  used         Int               @default(0) // since the last reset, less refunds
+  resetAt      DateTime?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@unique([poolId, studentId])
+  @@index([studentId])
+  @@map("academy_credit_allowances")
+}
+
+/// The pool's ledger. SUM(amount) for a pool equals its balance. Rows are never edited, except `refundedAmount`.
+model AcademyCreditEntry {
+  id             String            @id @default(cuid())
+  poolId         String
+  pool           AcademyCreditPool @relation(fields: [poolId], references: [id], onDelete: Cascade)
+  type           String // TOP_UP | SPEND | REFUND | RETURN | LIMIT (LIMIT moves nothing; it records the change)
+  amount         Int // positive = into the pool, negative = out of it
+  balanceBefore  Int
+  balanceAfter   Int
+  actorId        String? // who did it; null = the system (refunds)
+  studentId      String?
+  featureKey     String?
+  description    String?
+  referenceId    String?
+  workId         String?
+  idempotencyKey String            @unique
+  spendEntryId   String? // REFUND: the SPEND it gives back
+  refundedAmount Int               @default(0) // SPEND: how much has come back, so nothing is refunded twice
+  createdAt      DateTime          @default(now())
+
+  @@index([poolId, createdAt])
+  @@index([studentId, referenceId])
+  @@index([spendEntryId])
+  @@map("academy_credit_entries")
+}
+
+/// A piece of a student's work (a story, film or AI Studio job) that belongs to a class and is paid for by its pool.
+model AcademyClassWork {
+  id        String   @id @default(cuid())
+  workId    String   @unique
+  classId   String
+  studentId String
+  createdAt DateTime @default(now())
+
+  @@index([classId, studentId])
+  @@map("academy_class_work")
 }
 
 model AcademyCourseModule {
@@ -2692,6 +2768,9 @@ model CreativeProductionRun {
   droppedAssets   Json?
   /// Moderation retries attempted by this run, so a retry is observable without parsing logs.
   moderationRetries Int                       @default(0)
+  /// Who pays for this run: 'CLASS' or 'OWN', decided when it was started. The worker has no request to ask, so
+  /// the choice has to live on the row. Null = started before class credits existed.
+  payWith           String?
   startedAt       DateTime                     @default(now())
   heartbeatAt     DateTime                     @default(now())
   finishedAt      DateTime?

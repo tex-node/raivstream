@@ -20,6 +20,7 @@
 
 import type { PrismaClient } from '@raivstream/database';
 import { chargeOrThrow, refundCredits, MODEL_FEATURE_KEY } from '../../credits';
+import { withRunPayer } from '../../classCredits/payer';
 import { nextChargeAttempt } from '../../credits/attempts';
 import { CreditCapExceededError, assertWithinCeiling, capStopReason, finalRunStatus, loadRunBudget } from '../../credits/cap';
 import { applySoftenedPrompt, decideAfterRejection, dropReason, netSpendAfterRefund } from './moderationFallback';
@@ -652,7 +653,8 @@ export async function runCreativeProduction(
   deps: ProductionDeps = defaultDeps,
   options: ProductionRunOptions = {},
 ): Promise<ProductionRunResult> {
-  if (!input.runId) return runCreativeProductionInner(prisma, input, deps, options);
+  const produce = () => withRunPayer(prisma, input, () => runCreativeProductionInner(prisma, input, deps, options));
+  if (!input.runId) return produce();
 
   const runId = input.runId;
   await prisma.creativeProductionRun
@@ -666,7 +668,7 @@ export async function runCreativeProduction(
   }, 15_000);
 
   try {
-    return await runCreativeProductionInner(prisma, input, deps, options);
+    return await produce();
   } finally {
     clearInterval(hb);
   }

@@ -5,12 +5,15 @@
  *   - The balance never goes negative
  *   - Every deduction has a matching CreditTransaction row
  *   - Refunds are recorded separately (REFUND type) for auditability
+ *   - A class's work is paid for by its class pool, and its refunds go back there (see classCredits/)
  */
 
 import { TRPCError } from '@trpc/server';
-import type { PrismaClient } from '@raivstream/database';
+import type { Prisma, PrismaClient } from '@raivstream/database';
 import type { SupportedModel } from './generators';
 import { cached } from './cache';
+import { findPoolCharge, hasClassCredits, POOL_TX, refundToPool, spendFromPool } from './classCredits/pool';
+import { noteRefusal, resolveClassPayer } from './classCredits/payer';
 
 // Map each generation model to its FeatureCreditRate featureKey (must match seed.ts)
 export const MODEL_FEATURE_KEY: Record<SupportedModel, string> = {
@@ -209,6 +212,8 @@ export async function deductCredits(
     assertIdempotentReplay(existing, { userId, featureKey, kind: 'USAGE' });
     return Math.abs(existing.amount);
   }
+  const paidByClass = await findClassReplay(prisma, idempotencyKey, { userId, featureKey });
+  if (paidByClass !== null) return paidByClass;
 
   // 1. Look up the configured cost for this feature
   const rate = await prisma.featureCreditRate.findUnique({
@@ -228,6 +233,13 @@ export async function deductCredits(
     throw new TRPCError({
       code: 'BAD_REQUEST',
       message: `Computed charge for ${featureKey} is not a positive credit amount: ${String(cost)}`,
+    });
+  }
+
+  const payer = await resolveClassPayer(prisma, userId, referenceId);
+  if (payer) {
+    return chargeClass(prisma, {
+      ...payer, studentId: userId, amount: cost, featureKey, description, referenceId, idempotencyKey,
     });
   }
 
@@ -291,6 +303,55 @@ export async function deductCredits(
   return cost;
 }
 
+/** The amount a class pool already paid under this key, or null. */
+async function findClassReplay(
+  prisma: PrismaClient,
+  idempotencyKey: string,
+  expected: { userId: string; featureKey: string },
+): Promise<number | null> {
+  if (!hasClassCredits(prisma)) return null;
+  const entry = await prisma.academyCreditEntry.findUnique({ where: { idempotencyKey } });
+  if (!entry) return null;
+  assertIdempotentReplay(
+    { userId: entry.studentId ?? '', featureKey: entry.featureKey, type: entry.type === 'SPEND' ? 'USAGE' : entry.type, amount: entry.amount },
+    { ...expected, kind: 'USAGE' },
+  );
+  return Math.abs(entry.amount);
+}
+
+/** Charges a class pool. Throws when it cannot pay; it never turns to the student's own credits. */
+async function chargeClass(prisma: PrismaClient, input: Parameters<typeof spendFromPool>[1]): Promise<number> {
+  try {
+    await prisma.$transaction((tx) => spendFromPool(tx, input), POOL_TX);
+  } catch (error) {
+    if ((error as { code?: string } | null)?.code === 'P2002') {
+      const replay = await findClassReplay(prisma, input.idempotencyKey, { userId: input.studentId, featureKey: input.featureKey });
+      if (replay !== null) return replay;
+    }
+    throw noteRefusal(error);
+  }
+  return input.amount;
+}
+
+/**
+ * Returns a refund to the class pool that paid, if one did. False means the person's own credits paid, and the caller
+ * refunds those. Who pays is read from the ledger, never from the current request, which may belong to someone else.
+ */
+export async function refundClassCharge(
+  prisma: PrismaClient | Prisma.TransactionClient,
+  input: { userId: string; amount: number; refundKey: string; references: string[]; description: string },
+): Promise<boolean> {
+  if (!hasClassCredits(prisma)) return false;
+  const spend = await findPoolCharge(prisma, { studentId: input.userId, refundKey: input.refundKey, references: input.references });
+  if (!spend) return false;
+  const refund = (tx: Prisma.TransactionClient) =>
+    refundToPool(tx, { spendId: spend.id, amount: input.amount, idempotencyKey: input.refundKey, description: input.description });
+  // Inside someone else's transaction, join it; otherwise open one.
+  if ('$transaction' in prisma) await prisma.$transaction(refund, POOL_TX);
+  else await refund(prisma);
+  return true;
+}
+
 /**
  * Refund credits back to a user (e.g. after a failed generation submission).
  * Creates a REFUND transaction row for full auditability.
@@ -316,6 +377,8 @@ export async function refundCredits(
     assertIdempotentReplay(existing, { userId, featureKey, kind: 'REFUND' });
     return;
   }
+
+  if (await refundClassCharge(prisma, { userId, amount, refundKey: idempotencyKey, references: [referenceId], description })) return;
 
   try {
     await prisma.$transaction(async (tx) => {
@@ -445,12 +508,38 @@ export async function reserveCredits(
   });
   if (existing) return existing.amount;
 
+  const payer = await resolveClassPayer(prisma, input.userId, input.referenceId);
+
   try {
     return await prisma.$transaction(async (tx) => {
       const duplicate = await tx.creditReservation.findUnique({
         where: { idempotencyKey: input.idempotencyKey },
       });
       if (duplicate) return duplicate.amount;
+
+      if (payer) {
+        await spendFromPool(tx, {
+          ...payer,
+          studentId:      input.userId,
+          amount:         input.amount,
+          featureKey:     input.featureKey,
+          description:    input.description ?? 'Credit reservation',
+          referenceId:    input.referenceId,
+          idempotencyKey: `ct:reserve:${input.idempotencyKey}`,
+        });
+        await tx.creditReservation.create({
+          data: {
+            idempotencyKey: input.idempotencyKey,
+            status:         'HELD',
+            userId:         input.userId,
+            generationJobId: input.generationJobId,
+            featureKey:     input.featureKey,
+            amount:         input.amount,
+            referenceId:    input.referenceId,
+          },
+        });
+        return input.amount;
+      }
 
       const result = await tx.creditBalance.updateMany({
         where: { userId: input.userId, balance: { gte: input.amount } },
@@ -501,7 +590,7 @@ export async function reserveCredits(
       });
 
       return input.amount;
-    });
+    }, POOL_TX);
   } catch (error) {
     // Concurrent duplicate → unique constraint race; treat as idempotent success.
     const code = (error as { code?: string } | null)?.code;
@@ -511,8 +600,14 @@ export async function reserveCredits(
       });
       if (existing) return existing.amount;
     }
-    throw error;
+    throw noteRefusal(error);
   }
+}
+
+/** The pool charge behind a reservation, or null when the person's own credits are held. */
+async function classHold(tx: Prisma.TransactionClient, reservationKey: string) {
+  if (!hasClassCredits(tx)) return null;
+  return tx.academyCreditEntry.findUnique({ where: { idempotencyKey: `ct:reserve:${reservationKey}` } });
 }
 
 export interface SettleResult { settled: boolean; delta: number }
@@ -534,7 +629,14 @@ export async function settleCredits(
     const actual = Math.max(0, actualAmount);
     const delta = reservation.amount - actual; // >0 refund, <0 charge
 
-    if (delta !== 0) {
+    const hold = await classHold(tx, idempotencyKey);
+    if (hold) {
+      // A pool is never charged more than was agreed at the start: the instructor's limit has to hold, and nobody is there
+      // to agree to more. Anything over the estimate is absorbed, and `settledAmount` still shows the real cost.
+      if (delta > 0) {
+        await refundToPool(tx, { spendId: hold.id, amount: delta, idempotencyKey: `ct:settle:${idempotencyKey}`, description: 'Credit settlement overage refund' });
+      }
+    } else if (delta !== 0) {
       await tx.creditBalance.upsert({
         where:  { userId: reservation.userId },
         create: { userId: reservation.userId, balance: Math.max(0, delta) },
@@ -565,7 +667,7 @@ export async function settleCredits(
     });
 
     return { settled: true, delta };
-  });
+  }, POOL_TX);
 }
 
 /**
@@ -579,6 +681,13 @@ export async function releaseCredits(
   return prisma.$transaction(async (tx) => {
     const reservation = await tx.creditReservation.findUnique({ where: { idempotencyKey } });
     if (!reservation || reservation.status !== 'HELD') return { released: false };
+
+    const hold = await classHold(tx, idempotencyKey);
+    if (hold) {
+      await refundToPool(tx, { spendId: hold.id, amount: reservation.amount, idempotencyKey: `ct:release:${idempotencyKey}`, description: 'Credit reservation released' });
+      await tx.creditReservation.update({ where: { idempotencyKey }, data: { status: 'RELEASED', releasedAt: new Date() } });
+      return { released: true };
+    }
 
     const updated = await tx.creditBalance.upsert({
       where:  { userId: reservation.userId },
@@ -608,7 +717,7 @@ export async function releaseCredits(
     });
 
     return { released: true };
-  });
+  }, POOL_TX);
 }
 
 /**

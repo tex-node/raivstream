@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useUser } from '@/lib/auth';
 import { trpc } from '@/lib/trpc';
+import { useClassWork } from '@/lib/classWork';
 
 /**
  * Persistent low-balance warning. Renders nothing unless the signed-in user's
@@ -15,7 +16,10 @@ export function LowBalanceWarning() {
   const { isSignedIn, isLoaded } = useUser();
   const { data } = trpc.user.creditBalance.useQuery(undefined, { enabled: Boolean(isSignedIn) });
 
-  if (!isLoaded || !isSignedIn || !data?.lowBalance) return null;
+  // The class is paying, so this person's own balance will not stop the work.
+  const classWork = useClassWork();
+
+  if (classWork || !isLoaded || !isSignedIn || !data?.lowBalance) return null;
 
   return (
     <div

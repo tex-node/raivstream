@@ -20,6 +20,7 @@ import { adminRouter } from './routers/admin';
 import { notificationRouter } from './routers/notification';
 import { storyRouter } from './routers/story';
 import { academyRouter } from './routers/academy';
+import { classCreditsRouter } from './routers/classCredits';
 import { creativeRouter } from './routers/creative';
 import { filmsRouter } from './routers/films';
 import { directorRouter } from './routers/director';
@@ -41,6 +42,7 @@ export const appRouter = router({
   notification: notificationRouter,
   story: storyRouter,
   academy: academyRouter,
+  classCredits: classCreditsRouter,
   creative: creativeRouter,
   films: filmsRouter,
   director: directorRouter,

@@ -15,7 +15,8 @@ import { CreativeError } from '../shared/errors';
 import type { CreativeBibleState, CreativeProjectType } from '../shared/types';
 import { buildCreativePlan, type CreativeProductionPlanState, type CreativeSourceReference } from './plan';
 import { buildLongFilmPlan, type LongFilmPlan } from './longFilm';
-import { CREATIVE_NARRATION_FEATURE_KEY, STORY_AUDIO_GENERATION_FEATURE_KEY, deductCredits, refundCredits, resolveFeatureCreditRate } from '../../credits';
+import { CREATIVE_NARRATION_FEATURE_KEY, STORY_AUDIO_GENERATION_FEATURE_KEY, MODEL_FEATURE_KEY, deductCredits, getFeatureCreditCost, refundCredits, resolveFeatureCreditRate } from '../../credits';
+import { prepareRunPayment } from '../../classCredits/payer';
 import { creditKeys } from '../../credits/idempotencyKeys';
 import { generateMusic, geminiApiKey, isLyriaMusicEnabled } from '../../generators/lyriaMusic';
 import { applyNarrationUrls, scenesNeedingNarration, synthesizeSpeech } from '../audio/tts';
@@ -396,10 +397,12 @@ export class ProductionPlanService {
     if (activeRun) return { started: false, reason: 'already_running', runId: activeRun.id };
 
     const plan = project.productionPlan.plan as unknown as CreativeProductionPlanState;
+    const rates = await Promise.all([MODEL_FEATURE_KEY.FLUX2, MODEL_FEATURE_KEY.H3_MAX].map((key) => getFeatureCreditCost(prisma, key)));
+    const payment = await prepareRunPayment(prisma, { userId: input.userId, projectId: project.id, atLeast: Math.max(...rates) });
     let runId: string | null = null;
     if (runModel?.create) {
       try {
-        const run = await runModel.create({ data: { projectId: project.id, status: 'RUNNING', totalScenes: plan.scenes.length, stage: 'creating_scenes', contextSnapshot: plan.contextSnapshot ?? undefined } });
+        const run = await runModel.create({ data: { projectId: project.id, status: 'RUNNING', totalScenes: plan.scenes.length, stage: 'creating_scenes', contextSnapshot: plan.contextSnapshot ?? undefined, ...payment } });
         runId = run.id;
       } catch {
         runId = null;

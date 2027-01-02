@@ -35,7 +35,7 @@ export const adminRouter = router({
 
       const [bought, used, balance, storiesCreated, videosPublished, assets, audio] = await Promise.all([
         ctx.prisma.creditTransaction.aggregate({
-          where: { userId: input.userId, amount: { gt: 0 } },
+          where: { userId: input.userId, amount: { gt: 0 }, type: { not: 'TRANSFER' } },
           _sum: { amount: true },
         }),
         ctx.prisma.creditTransaction.aggregate({
@@ -136,6 +136,10 @@ export const adminRouter = router({
         // GenerationJob itself has neither column.
         const debit = await ctx.prisma.creditTransaction.findFirst({
           where: { referenceId: String(job.id), amount: { lt: 0 } },
+          select: { amount: true, featureKey: true },
+        }) ?? await ctx.prisma.academyCreditEntry.findFirst({
+          where: { referenceId: String(job.id), type: 'SPEND' },
+          orderBy: { createdAt: 'desc' },
           select: { amount: true, featureKey: true },
         });
         const cost = Math.abs(debit?.amount ?? Number(job.creditsUsed ?? 0));

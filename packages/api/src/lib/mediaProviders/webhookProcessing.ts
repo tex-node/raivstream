@@ -20,6 +20,7 @@
  */
 
 import type { PrismaClient } from '@raivstream/database';
+import { refundClassCharge } from '../credits';
 
 const NON_TERMINAL_STATUSES = ['QUEUED', 'GENERATING'] as const;
 const CLAIMABLE_STATUSES = ['PENDING', 'FAILED'] as const;
@@ -174,6 +175,15 @@ export async function executeRefundOperation(
           data: { status: 'COMPLETED', completedAt: new Date(), lastError: null },
         });
         return { executed: true, reason: 'ZERO_AMOUNT' as const };
+      }
+
+      const references = [op.generationJobId, op.referenceId].filter((id): id is string => Boolean(id));
+      if (await refundClassCharge(tx, { userId: op.userId, amount: op.amount, refundKey: idempotencyKey, references, description: 'Refund: fal generation failed' })) {
+        await tx.creditOperation.update({
+          where: { id: op.id },
+          data: { status: 'COMPLETED', completedAt: new Date(), lastError: null },
+        });
+        return { executed: true, reason: 'COMPLETED' as const };
       }
 
       const updated = await tx.creditBalance.upsert({
