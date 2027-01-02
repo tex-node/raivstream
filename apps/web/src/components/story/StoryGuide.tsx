@@ -33,7 +33,7 @@ const quiet = 'min-h-11 rounded-xl border border-[rgba(233,233,237,0.16)] px-4 p
 const chip = (on: boolean) =>
   `min-h-11 rounded-full border px-4 py-2 text-sm font-bold disabled:opacity-40 ${on ? 'border-[var(--noc-purple)] bg-[rgba(178,90,217,0.18)] text-[var(--noc-t1)]' : 'border-[rgba(233,233,237,0.16)] text-[var(--noc-t3)]'}`;
 
-export function StoryGuide({ kinds, projectId, seriesId, idea, onIdea, onChanged }: {
+interface Props {
   kinds: Kind[];
   projectId?: string;
   seriesId?: string;
@@ -42,7 +42,24 @@ export function StoryGuide({ kinds, projectId, seriesId, idea, onIdea, onChanged
   onIdea?: (text: string) => void;
   /** Called after the story changes. */
   onChanged?: () => void;
-}) {
+  /** A line shown above the guide. */
+  note?: string;
+  className?: string;
+}
+
+/** Shows nothing until the server says the guide is switched on, and nothing if it cannot say. */
+export function StoryGuide({ note, className, ...props }: Props) {
+  const enabled = trpc.storyGuide.enabled.useQuery(undefined, { retry: false, staleTime: 5 * 60_000 });
+  if (enabled.data !== true) return null;
+  return (
+    <div className={className}>
+      {note && <p className="mb-2 text-sm text-[var(--noc-t4)]">{note}</p>}
+      <Guide {...props} />
+    </div>
+  );
+}
+
+function Guide({ kinds, projectId, seriesId, idea, onIdea, onChanged }: Props) {
   const isR16 = useR16();
   const utils = trpc.useUtils();
   const target = { projectId, seriesId };

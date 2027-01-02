@@ -1282,9 +1282,7 @@ export default function StoryPlaygroundPage() {
             </div>
 
             {isSignedIn && !isEducationalMode && (
-              <div className="lg:col-start-1 lg:row-start-2">
-                <StoryGuide kinds={['IDEA']} idea={idea} onIdea={setIdea} />
-              </div>
+              <StoryGuide className="lg:col-start-1 lg:row-start-2" kinds={['IDEA']} idea={idea} onIdea={setIdea} />
             )}
 
             <div className="rounded-2xl border border-[rgba(233,233,237,0.10)] bg-[rgba(233,233,237,0.04)] p-5">

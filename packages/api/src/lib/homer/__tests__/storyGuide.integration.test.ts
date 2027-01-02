@@ -40,6 +40,7 @@ describe('Homer story guide (real DB)', () => {
   beforeEach(async () => {
     vi.stubEnv('RAIVSTREAM_5_ENABLED', 'true');
     vi.stubEnv('RAIVSTREAM_5_SERIES_ENABLED', 'true');
+    vi.stubEnv('RAIVSTREAM_5_STORY_GUIDE_ENABLED', 'true');
     const stamp = `${Date.now()}${Math.random().toString(36).slice(2, 8)}`;
     const make = (name: string) => db.user.create({ data: { email: `${name}${stamp}@test.local`, username: `${name}${stamp}`, displayName: name, passwordHash: 'x' } as never });
     userId = (await make('guide')).id;
@@ -166,6 +167,9 @@ describe('Homer story guide (real DB)', () => {
     const one = offer.suggestions[1]!;
     await acceptSuggestion(db, { ...me(), id: one.id }, deps);
     expect(await carriedCliffhanger(db, { chapterId }, await body())).toContain(one.nextAnswer);
+    vi.stubEnv('RAIVSTREAM_5_STORY_GUIDE_ENABLED', 'false');
+    expect(await carriedCliffhanger(db, { chapterId }, await body())).toBeNull();
+    vi.stubEnv('RAIVSTREAM_5_STORY_GUIDE_ENABLED', 'true');
     await undoSuggestion(db, { ...me(), id: one.id });
     expect(await carriedCliffhanger(db, { chapterId }, await body())).toBeNull();
   });

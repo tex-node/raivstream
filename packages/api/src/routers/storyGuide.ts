@@ -1,6 +1,7 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { protectedProcedure, router } from '../trpc';
+import { isStoryGuideEnabled } from '../lib/creative/featureFlags';
 import { StoryGuideError, type GuideDeps } from '../lib/homer/storyGuide';
 import * as guide from '../lib/homer/storyGuideService';
 import { MAX_SUGGESTIONS, STORY_STYLES } from '../lib/homer/storyStyles';
@@ -23,10 +24,19 @@ async function answer<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-export const storyGuideRouter = router({
-  state: protectedProcedure.input(target).query(({ ctx, input }) => answer(() => guide.guideState(ctx.prisma, { ...who(ctx), ...input }))),
+/** Every guide procedure is built on this, so none of them works while the guide is switched off. */
+const guideProcedure = protectedProcedure.use(({ next }) => {
+  if (!isStoryGuideEnabled()) throw new TRPCError({ code: 'FORBIDDEN', message: 'Homer\'s story guide is not enabled.' });
+  return next();
+});
 
-  suggest: protectedProcedure
+export const storyGuideRouter = router({
+  /** Tells the page whether to show the guide at all. */
+  enabled: protectedProcedure.query(() => isStoryGuideEnabled()),
+
+  state: guideProcedure.input(target).query(({ ctx, input }) => answer(() => guide.guideState(ctx.prisma, { ...who(ctx), ...input }))),
+
+  suggest: guideProcedure
     .input(target.extend({
       kind: z.enum(['IDEA', 'FINISH', 'ENDING', 'CLIFFHANGER']),
       styles: z.union([z.enum(['homer', 'none']), z.array(z.enum(STORY_STYLES)).min(1).max(MAX_SUGGESTIONS)]).default('homer'),
@@ -34,22 +44,22 @@ export const storyGuideRouter = router({
     }))
     .mutation(({ ctx, input }) => answer(() => guide.suggest(ctx.prisma, { ...who(ctx), ...input }, deps))),
 
-  accept: protectedProcedure
+  accept: guideProcedure
     .input(z.object({ id: z.string(), text: z.string().min(1).max(4000).optional() }))
     .mutation(({ ctx, input }) => answer(() => guide.acceptSuggestion(ctx.prisma, { ...who(ctx), ...input }, deps))),
 
-  reject: protectedProcedure
+  reject: guideProcedure
     .input(z.object({ id: z.string() }))
     .mutation(({ ctx, input }) => answer(() => guide.rejectSuggestion(ctx.prisma, { userId: ctx.user.id, id: input.id }))),
 
-  undo: protectedProcedure
+  undo: guideProcedure
     .input(z.object({ id: z.string() }))
     .mutation(({ ctx, input }) => answer(() => guide.undoSuggestion(ctx.prisma, { ...who(ctx), id: input.id }))),
 
-  leaning: protectedProcedure.query(({ ctx }) => guide.getLeaning(ctx.prisma, ctx.user.id)),
-  resetLeaning: protectedProcedure.mutation(({ ctx }) => guide.resetLeaning(ctx.prisma, ctx.user.id)),
+  leaning: guideProcedure.query(({ ctx }) => guide.getLeaning(ctx.prisma, ctx.user.id)),
+  resetLeaning: guideProcedure.mutation(({ ctx }) => guide.resetLeaning(ctx.prisma, ctx.user.id)),
 
-  addStoryline: protectedProcedure
+  addStoryline: guideProcedure
     .input(z.object({ seriesId: z.string(), storyline: z.string().trim().min(5).max(300) }))
     .mutation(({ ctx, input }) => answer(() => guide.addStoryline(ctx.prisma, { ...who(ctx), ...input }, deps))),
 });

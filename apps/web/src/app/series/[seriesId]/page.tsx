@@ -47,18 +47,16 @@ export default function SeriesPage() {
           <EpisodeList episodes={episodes} />
         </section>
         {latestEpisode && (
-          <div className="space-y-2">
-            <p className="text-sm text-[var(--noc-t4)]">Cliffhanger for the latest episode, “{latestEpisode.title}”. The next episode you create picks it up.</p>
-            <StoryGuide
-              kinds={['CLIFFHANGER']}
-              seriesId={seriesId}
-              onChanged={() => {
-                void seriesQuery.refetch();
-                void episodesQuery.refetch();
-                void contextQuery.refetch();
-              }}
-            />
-          </div>
+          <StoryGuide
+            note={`Cliffhanger for the latest episode, “${latestEpisode.title}”. The next episode you create picks it up.`}
+            kinds={['CLIFFHANGER']}
+            seriesId={seriesId}
+            onChanged={() => {
+              void seriesQuery.refetch();
+              void episodesQuery.refetch();
+              void contextQuery.refetch();
+            }}
+          />
         )}
         <CanonPanel canon={series.canon} />
         <SeriesMemoryPanel memory={series.memory} />

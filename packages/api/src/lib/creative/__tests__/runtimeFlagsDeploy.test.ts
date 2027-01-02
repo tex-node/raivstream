@@ -24,6 +24,7 @@ import { CREATIVE_FLAGS } from '../featureFlags';
  * exactly that reason while this test passed - it checked the config, not the runtime.
  */
 const DECLARED_OFF = new Set([
+  'RAIVSTREAM_5_STORY_GUIDE_ENABLED',
   'RAIVSTREAM_5_STUDIO_ENABLED',
   'RAIVSTREAM_5_SERIES_ENABLED',
   'RAIVSTREAM_5_AUDIO_ENABLED',

@@ -7,7 +7,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@raivstream/database';
-import { isCreativeSeriesEnabled } from '../creative/featureFlags';
+import { isCreativeSeriesEnabled, isStoryGuideEnabled } from '../creative/featureFlags';
 import type { SeriesCanon, SeriesMemory } from '../creative/series/types';
 import { snapshotChapterVersion } from '../story/chapterVersioning';
 import { MAX_STORY_BODY_CHARS } from '../storyTextService';
@@ -381,13 +381,14 @@ export async function addStoryline(prisma: PrismaClient, input: GuideUser & { se
 
 /**
  * What the next chapter or episode has to pick up: the cliffhanger the current text really ends on. Checking the text itself
- * means an undone, edited-out or replaced cliffhanger is never carried over.
+ * means an undone, edited-out or replaced cliffhanger is never carried over. Nothing is carried while the guide is off.
  */
 export async function carriedCliffhanger(
   prisma: PrismaClient,
   target: { chapterId: string } | { episodeId: string },
   currentText: string,
 ): Promise<string | null> {
+  if (!isStoryGuideEnabled()) return null;
   const row = await prisma.storyGuideSuggestion.findFirst({ where: { ...target, kind: 'CLIFFHANGER', status: 'ACCEPTED' }, orderBy: { decidedAt: 'desc' } });
   const detail = (row?.detail ?? {}) as Detail;
   if (!detail.applied || !currentText.trim().endsWith(detail.applied.text)) return null;
