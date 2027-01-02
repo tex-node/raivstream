@@ -9,10 +9,13 @@
 import type { PgBoss } from 'pg-boss';
 import type { PrismaClient } from '@raivstream/database';
 import { STORY_EXPORT_QUEUE } from './index';
+import { runClipExport } from '../clipEdit/service';
 import { storyVideoExportService } from '../story/storyVideoExportService';
 
 export interface StoryExportJobData {
-  exportId: string;
+  exportId?: string;
+  /** Set instead of `exportId` for a video from the clip editor. */
+  clipExportId?: string;
 }
 
 /** Runs one job. Exported so the worker and tests share exactly one path. */
@@ -20,6 +23,10 @@ export async function handleStoryExportJob(
   prisma: PrismaClient,
   data: StoryExportJobData,
 ): Promise<void> {
+  if (data?.clipExportId) {
+    console.info(`[worker] clip export ${data.clipExportId} → ${await runClipExport(prisma, data.clipExportId)}`);
+    return;
+  }
   const exportId = data?.exportId;
   if (!exportId) {
     console.warn('[worker] export job without exportId — skipping');

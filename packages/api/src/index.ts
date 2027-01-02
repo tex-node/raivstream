@@ -13,6 +13,7 @@ import { userRouter } from './routers/user';
 import { analyticsRouter } from './routers/analytics';
 import { generationRouter } from './routers/generation';
 import { savedAvatarRouter } from './routers/savedAvatar';
+import { clipEditRouter } from './routers/clipEdit';
 import { libraryRouter } from './routers/library';
 import { organizationRouter } from './routers/organization';
 import { runpodRouter } from './routers/runpod';
@@ -35,6 +36,7 @@ export const appRouter = router({
   analytics: analyticsRouter,
   generation: generationRouter,
   savedAvatar: savedAvatarRouter,
+  clipEdit: clipEditRouter,
   library: libraryRouter,
   organization: organizationRouter,
   runpod: runpodRouter,

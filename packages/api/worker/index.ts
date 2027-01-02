@@ -10,11 +10,12 @@
  */
 
 import { prisma } from '@raivstream/database';
-import { getBoss, stopBoss, enqueueStoryExport } from '../src/lib/jobs';
+import { getBoss, stopBoss, enqueueStoryExport, enqueueClipExport } from '../src/lib/jobs';
 import { registerExportJob } from '../src/lib/jobs/exportJob';
 import { sweepStuckExports } from '../src/lib/jobs/startupSweep';
 import { sweepStuckCriticRuns } from '../src/lib/jobs/criticSweep';
 import { sweepExpiredExportSegments } from '../src/lib/creative/output/exportSegments';
+import { sweepStuckClipExports } from '../src/lib/clipEdit/service';
 import { killAllChildren } from '../src/lib/childProcesses';
 
 async function main(): Promise<void> {
@@ -22,6 +23,7 @@ async function main(): Promise<void> {
   registerExportJob(boss, prisma);
 
   const { scanned, requeued } = await sweepStuckExports(prisma, enqueueStoryExport);
+  const clipsRequeued = await sweepStuckClipExports(prisma, enqueueClipExport);
   // The critic queue needs the same reconciliation as the export queue: a run
   // orphaned by a restart stays RUNNING forever, and its score is the number a
   // phase can be judged by.
@@ -29,7 +31,7 @@ async function main(): Promise<void> {
   // Segment retention: 30-day TTL (docs/operations/segment-cache-policy.md).
   const segments = await sweepExpiredExportSegments().catch(() => ({ scanned: 0, deleted: 0 }));
   console.info(
-    `[worker] ready — queue=export.story stuck_sweep scanned=${scanned} requeued=${requeued} critic_sweep scanned=${critic.scanned} failed=${critic.failed} export_segment_sweep scanned=${segments.scanned} deleted=${segments.deleted}`,
+    `[worker] ready — queue=export.story stuck_sweep scanned=${scanned} requeued=${requeued} clips_requeued=${clipsRequeued} critic_sweep scanned=${critic.scanned} failed=${critic.failed} export_segment_sweep scanned=${segments.scanned} deleted=${segments.deleted}`,
   );
 
   let shuttingDown = false;

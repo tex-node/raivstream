@@ -382,6 +382,7 @@ model User {
   refreshTokens      RefreshToken[]
   generationJobs     GenerationJob[]
   savedAvatars       SavedAvatar[]
+  clipEdits          ClipEdit[]
   movieRenderJobs    MovieRenderJob[]
   audioAssets        AudioAsset[]
   organizationMemberships OrganizationMember[]
@@ -945,6 +946,44 @@ model SavedAvatar {
 
   @@index([userId, createdAt])
   @@map("saved_avatars")
+}
+
+/// Which of a person's own videos to join, where to trim them and what to write. Never holds a file.
+model ClipEdit {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  shape     String
+  clips     Json // [{ source, start, end, caption }] (lib/clipEdit/rules)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  exports   ClipEditExport[]
+
+  @@index([userId, updatedAt])
+  @@map("clip_edits")
+}
+
+/// One video made from an edit, with its own copy of the clips it was made from.
+model ClipEditExport {
+  id              String                 @id @default(cuid())
+  editId          String
+  edit            ClipEdit               @relation(fields: [editId], references: [id], onDelete: Cascade)
+  userId          String
+  status          StoryVideoExportStatus @default(PENDING)
+  sourceHash      String
+  shape           String
+  clips           Json
+  fileRef         String? // private reference (lib/privateMedia), never an address
+  durationSeconds Float?
+  errorMessage    String?
+  completedAt     DateTime?
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  @@unique([editId, sourceHash])
+  @@index([userId, status])
+  @@map("clip_edit_exports")
 }
 
 model StoryProject {
