@@ -4,6 +4,8 @@
  * The questions: can a pool or a limit ever be overspent, can a student's own credits ever be used without being asked
  * for, does every refund go back where it came from, and does the ledger still add up at the end of each test.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaClient } from '@raivstream/database';
 import { z } from 'zod';
@@ -27,6 +29,17 @@ let n = 0;
 let teacher: string, otherTeacher: string, courseOwner: string, ada: string, bisi: string, classId: string;
 
 const OWN = 1_000;
+
+/** Prisma cannot describe these rules, so a database built from the schema alone is missing them. Taken from the migration itself. */
+async function applyMigrationRules() {
+  const sql = readFileSync(join(__dirname, '../../../../../database/migrations/20270107120000_class_credits/migration.sql'), 'utf8');
+  const rules = [...sql.matchAll(/CREATE TABLE IF NOT EXISTS "(\w+)" \(([\s\S]*?)\n\);/g)].flatMap(([, table, body]) =>
+    [...body!.matchAll(/CONSTRAINT "(\w+)" CHECK \(.*\)/g)].map(([rule, name]) => ({ table, rule, name })));
+  expect(rules).toHaveLength(2);
+  for (const { table, rule, name } of rules) {
+    await db.$executeRawUnsafe(`ALTER TABLE "${table}" DROP CONSTRAINT IF EXISTS "${name}", ADD ${rule}`);
+  }
+}
 
 /** A stand-in for the charging procedures: same tiers and the same credit functions as the real ones. */
 const probe = router({
@@ -90,6 +103,7 @@ describe('class credits (real database)', () => {
     } catch {
       console.warn('[class credits] Test database not reachable: every test is skipped.');
     }
+    if (ready) await applyMigrationRules();
   });
   afterAll(() => db.$disconnect());
 
