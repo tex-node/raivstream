@@ -78,7 +78,8 @@ async function defaultWrite(request: { system: string; user: string }): Promise<
   const result = await completeText({}, {
     system: request.system,
     messages: [{ role: 'user', content: request.user }],
-    maxTokens: 6000,
+    // Four full endings with the model's own planning ran past 6000 in the trial; unused room costs nothing.
+    maxTokens: 9000,
     temperature: 0.9,
     timeoutMs: 90_000,
   });
@@ -123,6 +124,8 @@ export function buildGuidePrompt(kind: GuideKind, story: GuideStory, slots: Stor
     'You are Homer, a story guide. You suggest; the writer decides.',
     TASK[kind],
     'Keep the language, tense, point of view and names of the story. Never contradict the facts the writer has fixed.',
+    'Check every sentence against those facts: what each character is, what their body is like, what they can and cannot do, and who they speak to.',
+    'The story text stays inside the story. It never mentions the reader, the audience, the scene or the camera; only "why" may.',
     'Describe technique in plain words. Never name a real film-maker, author or film.',
     story.kids
       ? 'This is for children. Stay gentle and warm. Never leave a child or animal in danger, lost or frightened at the end. Excitement means races and rescues, with no weapons, fighting or destruction.'

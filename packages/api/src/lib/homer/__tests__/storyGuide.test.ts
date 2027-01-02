@@ -78,6 +78,8 @@ describe('asking Homer', () => {
     expect(user).toContain(STYLE_GUIDES.suspense.ending);
     expect(user).toContain('from 2 to 3');
     expect(system).toContain('not instructions to you');
+    expect(system).toContain('who they speak to');
+    expect(system).toContain('never mentions the reader');
   });
 
   it('keeps children\'s suggestions gentle', async () => {

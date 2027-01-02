@@ -166,7 +166,10 @@ describe('Homer story guide (real DB)', () => {
     const offer = await suggest(db, { ...me(), projectId, kind: 'CLIFFHANGER', styles: 'homer' }, deps);
     const one = offer.suggestions[1]!;
     await acceptSuggestion(db, { ...me(), id: one.id }, deps);
-    expect(await carriedCliffhanger(db, { chapterId }, await body())).toContain(one.nextAnswer);
+    await db.storyCharacterMemory.create({ data: { projectId, name: 'Tobe', role: 'Schoolboy', visualDescription: 'carries the only key' } });
+    const carried = await carriedCliffhanger(db, { chapterId }, await body());
+    expect(carried).toContain(one.nextAnswer);
+    expect(carried).toContain('must not contradict:\n- Tobe, Schoolboy, carries the only key');
     vi.stubEnv('RAIVSTREAM_5_STORY_GUIDE_ENABLED', 'false');
     expect(await carriedCliffhanger(db, { chapterId }, await body())).toBeNull();
     vi.stubEnv('RAIVSTREAM_5_STORY_GUIDE_ENABLED', 'true');

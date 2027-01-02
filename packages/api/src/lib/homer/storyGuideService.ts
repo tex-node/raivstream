@@ -65,6 +65,9 @@ function seriesFacts(canon: SeriesCanon | null, memory: SeriesMemory | null): st
   ].slice(0, 60);
 }
 
+const characterFacts = (people: Array<{ name: string; role: string | null; visualDescription: string | null }>): string[] =>
+  people.map((person) => [person.name, person.role, person.visualDescription].filter(Boolean).join(', '));
+
 const openStorylines = (memory: unknown): string[] =>
   ((memory as SeriesMemory | null)?.openThreads ?? []).map((entry) => entry.thread).filter(Boolean).slice(-20);
 
@@ -108,7 +111,7 @@ export async function suggest(
       kids,
       before: project.chapters.slice(0, -1).map((one) => `Chapter ${one.chapterNumber}, ${one.title}: ${one.summary}`).join('\n'),
       paragraphs: paragraphsOf(chapter.body),
-      facts: project.characterMemory.map((person) => [person.name, person.role, person.visualDescription].filter(Boolean).join(', ')),
+      facts: characterFacts(project.characterMemory),
     };
   } else if (input.seriesId) {
     if (input.kind !== 'CLIFFHANGER') throw new StoryGuideError('BAD_REQUEST', 'A series takes cliffhangers.');
@@ -392,6 +395,14 @@ export async function carriedCliffhanger(
   const row = await prisma.storyGuideSuggestion.findFirst({ where: { ...target, kind: 'CLIFFHANGER', status: 'ACCEPTED' }, orderBy: { decidedAt: 'desc' } });
   const detail = (row?.detail ?? {}) as Detail;
   if (!detail.applied || !currentText.trim().endsWith(detail.applied.text)) return null;
-  return [`The last part ended on this cliffhanger: ${detail.applied.text}`, detail.nextAnswer ? `This part must answer: ${detail.nextAnswer}` : ''].filter(Boolean).join('\n');
+  // An episode gets its characters from the series. A chapter is written from the earlier text alone, so it needs them here.
+  const facts = 'chapterId' in target
+    ? characterFacts(await prisma.storyCharacterMemory.findMany({ where: { project: { chapters: { some: { id: target.chapterId } } } }, orderBy: { createdAt: 'asc' } }))
+    : [];
+  return [
+    `The last part ended on this cliffhanger: ${detail.applied.text}`,
+    detail.nextAnswer ? `This part must answer: ${detail.nextAnswer}` : '',
+    facts.length ? `Facts the writer has fixed, which this part must not contradict:\n${facts.map((fact) => `- ${fact}`).join('\n')}` : '',
+  ].filter(Boolean).join('\n');
 }
 
