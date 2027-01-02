@@ -12,6 +12,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { trpc } from '@/lib/trpc';
+import { paidLabel, subscriptionLabel } from '@/lib/userInsights';
 import { MediaThumb } from '@/components/video/MediaThumb';
 import { VideoLightbox } from '@/components/video/VideoLightbox';
 
@@ -30,6 +31,8 @@ export default function AdminUserDetailPage() {
   const [tab, setTab] = useState<Tab>('media');
 
   const detail = trpc.admin.getUserDetail.useQuery({ userId }, { enabled: Boolean(userId) });
+
+  const insight = trpc.admin.userInsight.useQuery({ userId }, { enabled: Boolean(userId) }).data;
 
   if (detail.isLoading) return <main className="p-8 text-[var(--noc-t4)]">Loading user…</main>;
 
@@ -50,6 +53,12 @@ export default function AdminUserDetailPage() {
     { label: 'Total added', value: usage.creditsBought.toLocaleString() },
     { label: 'Stories created', value: usage.storiesCreated.toLocaleString() },
     { label: 'Videos published', value: usage.videosPublished.toLocaleString() },
+    ...(insight ? [
+      { label: 'Followers', value: insight.followers.toLocaleString() },
+      { label: 'Likes received', value: insight.likes.toLocaleString() },
+      { label: 'Paid for credits', value: paidLabel(insight) },
+      { label: 'Subscription', value: subscriptionLabel(insight) ?? 'None' },
+    ] : []),
   ];
 
   return (

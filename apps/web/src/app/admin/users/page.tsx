@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { trpc } from '@/lib/trpc';
 import { useAuth } from '@/lib/auth';
 import { AdminSpinner, AdminError } from '../AdminShell';
+import { paidLabel, naira, subscriptionLabel } from '@/lib/userInsights';
 import { newAdjustmentId, shouldSubmitAdjustment } from '@/lib/adminAdjustmentId';
 
 const ROLE_COLORS: Record<string, string> = {
@@ -39,7 +40,7 @@ function AdjustCreditsModal({
   const utils = trpc.useUtils();
 
   const adjust = trpc.admin.adjustCredits.useMutation({
-    onSuccess: () => { utils.admin.listUsers.invalidate(); onClose(); },
+    onSuccess: () => { utils.admin.listUsers.invalidate(); utils.admin.userInsights.invalidate(); onClose(); },
     onError:   (e) => setError(e.message),
   });
 
@@ -116,7 +117,7 @@ function RoleSelect({ userId, currentRole }: { userId: string; currentRole: stri
   const { user: me } = useAuth();
   const utils = trpc.useUtils();
   const setRole = trpc.admin.setUserRole.useMutation({
-    onSuccess: () => utils.admin.listUsers.invalidate(),
+    onSuccess: () => { utils.admin.listUsers.invalidate(); utils.admin.userInsights.invalidate(); },
   });
 
   const roleColor = ROLE_COLORS[currentRole] ?? 'var(--noc-t4)';
@@ -163,8 +164,25 @@ const isInteractive = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   target.closest('button, a, select, input, textarea, [role="button"], [data-no-row-nav]') !== null;
 
+type Filters = {
+  tier?: 'FREE' | 'VIEWER' | 'CREATOR';
+  paid?: 'credits' | 'subscription' | 'nothing';
+  joinedFrom?: string;
+  joinedTo?: string;
+  minFollowers?: number;
+  minLikes?: number;
+  sort: 'newest' | 'oldest' | 'followers' | 'likes' | 'paid' | 'credits';
+};
+
+const FIELD = 'rounded-xl border border-[var(--noc-hairline)] bg-[var(--noc-card)] px-3 py-2.5 text-sm text-[var(--noc-t1)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60';
+
 export default function AdminUsersPage() {
   const router = useRouter();
+  const { user: me } = useAuth();
+  // Likes, followers, payments and the spreadsheet are for admins. Moderators keep the plain list.
+  const isAdmin = me?.role === 'ADMIN';
+  const [filters, setFilters] = useState<Filters>({ sort: 'newest' });
+  const change = (next: Partial<Filters>) => { setFilters((now) => ({ ...now, ...next })); setPage(1); };
   const [search,          setSearch]          = useState('');
   const [role,            setRole]            = useState<Role | undefined>();
   const [page,            setPage]            = useState(1);
@@ -180,11 +198,25 @@ export default function AdminUsersPage() {
     }, 350);
   };
 
-  const { data, isLoading, error } = trpc.admin.listUsers.useQuery({
-    search:   debouncedSearch || undefined,
-    role,
-    page,
-    pageSize: 25,
+  const common = { search: debouncedSearch || undefined, role };
+  const plain = trpc.admin.listUsers.useQuery({ ...common, page, pageSize: 25 }, { enabled: Boolean(me) && !isAdmin });
+  const insights = trpc.admin.userInsights.useQuery({ ...common, ...filters, page, pageSize: 25 }, { enabled: isAdmin });
+  const { isLoading, error } = isAdmin ? insights : plain;
+  const data = isAdmin ? insights.data : plain.data && {
+    ...plain.data,
+    users: plain.data.users.map((u) => ({ ...u, videos: u._count.videos })),
+  };
+  const columns = isAdmin ? 10 : 7;
+
+  const download = trpc.admin.exportUserInsights.useMutation({
+    onSuccess: ({ csv }) => {
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `raivstream-users-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
   });
 
   return (
@@ -223,11 +255,89 @@ export default function AdminUsersPage() {
           <option value="MODERATOR">Moderator</option>
           <option value="ADMIN">Admin</option>
         </select>
+        {isAdmin && (
+          <>
+            <select aria-label="Plan" value={filters.tier ?? ''} onChange={(e) => change({ tier: (e.target.value as Filters['tier']) || undefined })} className={FIELD}>
+              <option value="">All plans</option>
+              <option value="FREE">Free</option>
+              <option value="VIEWER">Viewer</option>
+              <option value="CREATOR">Creator</option>
+            </select>
+            <select aria-label="Payments" value={filters.paid ?? ''} onChange={(e) => change({ paid: (e.target.value as Filters['paid']) || undefined })} className={FIELD}>
+              <option value="">Paid or not</option>
+              <option value="credits">Bought credits</option>
+              <option value="subscription">Ever subscribed</option>
+              <option value="nothing">Never paid</option>
+            </select>
+            <select aria-label="Order" value={filters.sort} onChange={(e) => change({ sort: e.target.value as Filters['sort'] })} className={FIELD}>
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="followers">Most followers</option>
+              <option value="likes">Most likes</option>
+              <option value="paid">Paid the most</option>
+              <option value="credits">Most credits left</option>
+            </select>
+            <label className="flex items-center gap-2 text-xs text-[var(--noc-t4)]">
+              Joined from
+              <input type="date" value={filters.joinedFrom ?? ''} onChange={(e) => change({ joinedFrom: e.target.value || undefined })} className={`${FIELD} [color-scheme:dark]`} />
+            </label>
+            <label className="flex items-center gap-2 text-xs text-[var(--noc-t4)]">
+              to
+              <input type="date" value={filters.joinedTo ?? ''} onChange={(e) => change({ joinedTo: e.target.value || undefined })} className={`${FIELD} [color-scheme:dark]`} />
+            </label>
+            {([['minFollowers', 'Followers, at least'], ['minLikes', 'Likes, at least']] as const).map(([key, label]) => (
+              <label key={key} className="flex items-center gap-2 text-xs text-[var(--noc-t4)]">
+                {label}
+                <input
+                  type="number"
+                  min={0}
+                  max={1_000_000_000}
+                  value={filters[key] ?? ''}
+                  onChange={(e) => change({ [key]: e.target.value ? Math.min(1_000_000_000, Math.max(0, Math.trunc(Number(e.target.value)))) : undefined })}
+                  className={`${FIELD} w-24`}
+                />
+              </label>
+            ))}
+          </>
+        )}
       </div>
 
+      {isAdmin && insights.data && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm text-[var(--noc-t2)]">
+              {insights.data.total.toLocaleString()} {insights.data.total === 1 ? 'person' : 'people'}
+              {' · '}{insights.data.payers.toLocaleString()} bought credits
+              {' · '}{naira(insights.data.paidKobo)} paid for credits
+            </p>
+            <p className="mt-1 max-w-2xl text-xs text-[var(--noc-t5)]">
+              Amounts use today’s pack prices. Subscription payments and money given back are not recorded here, so check your payment provider for exact totals.
+              {insights.data.unpricedPurchases > 0 && ` ${insights.data.unpricedPurchases.toLocaleString()} ${insights.data.unpricedPurchases === 1 ? 'purchase matches' : 'purchases match'} no current pack and ${insights.data.unpricedPurchases === 1 ? 'is' : 'are'} left out.`}
+            </p>
+          </div>
+          <div>
+            <button
+              type="button"
+              disabled={download.isPending || insights.data.total === 0}
+              onClick={() => download.mutate({ ...common, ...filters })}
+              className="rounded-xl border border-[var(--noc-hairline)] px-4 py-2.5 text-sm font-semibold text-[var(--noc-t2)] hover:text-[var(--noc-t1)] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--noc-blue)]/60"
+            >
+              {download.isPending ? 'Preparing…' : 'Download CSV'}
+            </button>
+            <p role="status" className="mt-1 text-xs text-[var(--noc-t5)]">
+              {download.error
+                ? download.error.message
+                : download.data?.truncated
+                  ? `Only the first ${download.data.count.toLocaleString()} people are in the file. Use filters to split it.`
+                  : 'Contains email addresses. Keep it private.'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Table */}
-      <div className="overflow-hidden rounded-2xl border border-[var(--noc-hairline)]">
-        {isLoading ? (
+      <div className="overflow-x-auto rounded-2xl border border-[var(--noc-hairline)]">
+        {isLoading || !me ? (
           <AdminSpinner />
         ) : error ? (
           <div className="px-6 py-8"><AdminError message={error.message} /></div>
@@ -235,13 +345,16 @@ export default function AdminUsersPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-[var(--noc-hairline)] bg-[var(--noc-card)]">
-                <th className="px-5 py-3 text-left font-medium text-[var(--noc-t4)]">User</th>
-                <th className="px-5 py-3 text-left font-medium text-[var(--noc-t4)]">Role</th>
-                <th className="px-5 py-3 text-left font-medium text-[var(--noc-t4)]">Tier</th>
-                <th className="px-5 py-3 text-right font-medium text-[var(--noc-t4)]">Credits</th>
-                <th className="px-5 py-3 text-right font-medium text-[var(--noc-t4)]">Videos</th>
-                <th className="px-5 py-3 text-right font-medium text-[var(--noc-t4)]">Joined</th>
-                <th className="px-5 py-3" />
+                <th className="px-3 py-3 text-left font-medium text-[var(--noc-t4)]">User</th>
+                <th className="px-3 py-3 text-left font-medium text-[var(--noc-t4)]">Role</th>
+                <th className="px-3 py-3 text-left font-medium text-[var(--noc-t4)]">Tier</th>
+                <th className="px-3 py-3 text-right font-medium text-[var(--noc-t4)]">Credits</th>
+                <th className="px-3 py-3 text-right font-medium text-[var(--noc-t4)]">Videos</th>
+                {isAdmin && ['Followers', 'Likes', 'Paid for credits'].map((title) => (
+                  <th key={title} className="whitespace-nowrap px-3 py-3 text-right font-medium text-[var(--noc-t4)]">{title}</th>
+                ))}
+                <th className="px-3 py-3 text-right font-medium text-[var(--noc-t4)]">Joined</th>
+                <th className="px-3 py-3" />
               </tr>
             </thead>
             <tbody>
@@ -255,27 +368,37 @@ export default function AdminUsersPage() {
                   }}
                   className={`cursor-pointer border-t border-[var(--noc-hairline)] hover:bg-[rgba(217,70,168,0.06)] ${i % 2 !== 0 ? 'bg-white/[0.01]' : ''}`}
                 >
-                  <td className="px-5 py-3">
+                  <td className="px-3 py-3">
                     <div className="font-medium text-[var(--noc-t1)]">{u.displayName}</div>
                     <div className="text-xs text-[var(--noc-t4)]">@{u.username} · {u.email}</div>
                   </td>
-                  <td className="px-5 py-3">
+                  <td className="px-3 py-3">
                     <RoleSelect userId={u.id} currentRole={u.role} />
                   </td>
-                  <td className="px-5 py-3">
+                  <td className="px-3 py-3">
                     <span className="rounded-full px-2 py-1 text-xs font-semibold"
                       style={{ background: `${TIER_COLORS[u.premiumTier]}22`, color: TIER_COLORS[u.premiumTier] }}>
                       {u.premiumTier}
                     </span>
                   </td>
-                  <td className="px-5 py-3 text-right font-mono text-sm text-[var(--noc-purple)]">
+                  <td className="px-3 py-3 text-right font-mono text-sm text-[var(--noc-purple)]">
                     {u.creditBalance.toLocaleString()}
                   </td>
-                  <td className="px-5 py-3 text-right text-[var(--noc-t3)]">{u._count.videos}</td>
-                  <td className="px-5 py-3 text-right text-xs text-[var(--noc-t4)]">
+                  <td className="px-3 py-3 text-right text-[var(--noc-t3)]">{u.videos}</td>
+                  {'likes' in u && (
+                    <>
+                      <td className="px-3 py-3 text-right text-[var(--noc-t3)]">{u.followers.toLocaleString()}</td>
+                      <td className="px-3 py-3 text-right text-[var(--noc-t3)]">{u.likes.toLocaleString()}</td>
+                      <td className="whitespace-nowrap px-3 py-3 text-right text-[var(--noc-t3)]">
+                        {paidLabel(u)}
+                        {subscriptionLabel(u) && <div className="text-xs text-[var(--noc-t5)]">{subscriptionLabel(u)}</div>}
+                      </td>
+                    </>
+                  )}
+                  <td className="px-3 py-3 text-right text-xs text-[var(--noc-t4)]">
                     {new Date(u.createdAt).toLocaleDateString()}
                   </td>
-                  <td className="px-5 py-3 text-right">
+                  <td className="px-3 py-3 text-right">
                     <button
                       // The row navigates on click; without this the modal opens and is unmounted
                       // by the row's navigation, which reads as "Credits opens the user page".
@@ -293,7 +416,7 @@ export default function AdminUsersPage() {
               ))}
               {data?.users.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-5 py-10 text-center text-[var(--noc-t5)]">No users found</td>
+                  <td colSpan={columns} className="px-3 py-10 text-center text-[var(--noc-t5)]">No users found</td>
                 </tr>
               )}
             </tbody>

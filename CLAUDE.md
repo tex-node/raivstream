@@ -75,6 +75,7 @@ packages/api/src/routers/
                                         moderationQueue, moderateVideo, getModerationStats
   academy.ts                          - Academy courses, classes, lessons, assignments, submissions, comments, progress
 packages/database/schema.prisma       — all DB models (see Database Models section)
+packages/api/src/lib/userInsights.ts  - admin user list figures (likes, followers, paid for credits), filters and CSV; paid = today's pack prices in lib/creditPacks.ts
 scripts/seed-academy-demo.ts          - development-only Academy demo data seed
 scripts/runpod.ts                     — RunPod dev CLI (pnpm runpod info|endpoints|models|health|test|status)
 
