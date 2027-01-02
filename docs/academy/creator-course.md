@@ -910,24 +910,26 @@ Press Download and keep the clip with your phone footage.
 
 #### Step 2. Join (15 minutes)
 
-Raivstream does not yet have a tool that joins phone clips with AI clips, so use the video editor on your phone.
-
-1. Put your five lines in order.
-2. Cut the silence at the start and end of each one.
-3. Lay your cutaway over the join between hook and moment.
-4. Add captions if your editor has them. Many people watch without sound.
-5. Export upright. 20 to 30 seconds is right.
+1. Open Create, then Upload a video. Upload your phone clips and untick Public on each, so they stay out of the feed.
+2. Open Create, then UGC video. Type your five lines and choose a video for each.
+3. Put your cutaway in Extra shot, between hook and moment.
+4. Set the start and end of each clip, so the silence is cut.
+5. Keep the captions on. Many people watch without sound. 20 to 30 seconds is right.
 
 #### Step 3. Label (3 minutes)
 
-On the video or in the description, write what is true:
+Under Be open about it, answer what is true. Raivstream writes the label on the video for you:
 
-- "Includes a clip made with AI."
-- "Gifted by..." or "Ad", if it was.
+- "Includes clips made with AI."
+- "Gift from..." or "Ad for...", if it was.
 
-#### Step 4. Upload (7 minutes)
+Then press Make the video. It can take a few minutes.
 
-Open Create, then Upload a video. It should be upright and 15 to 60 seconds long. Add a title and a description with your label. Publishing puts it where other people can see it, so watch it once more first. If you would rather keep it out of the feed, untick Public. You can still hand it in, and only your class teachers will see it there.
+#### Step 4. Hand in or publish (7 minutes)
+
+To hand it in, choose it in the assignment. You do not need to publish it.
+
+To publish it, press Download, then open Create and Upload a video. It should be upright and 15 to 60 seconds long. Add a title and a description with your label. Publishing puts it where other people can see it, so watch it once more first.
 
 #### A good title
 

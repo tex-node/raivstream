@@ -16,6 +16,7 @@ const CREATOR: NavAudience = { signedIn: true, username: 'ada', isR16: false, ca
 const R16_BLOCKED = [
   '/generate',
   '/clip-editor',
+  '/ugc',
   '/upload',
   '/credits',
   '/pricing',

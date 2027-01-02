@@ -39,10 +39,10 @@ describe.skipIf(!FFMPEG)('clip edits made with real FFmpeg', () => {
   let dir = '';
   const made: string[] = [];
   const clip = (source: string, start: number, end: number, caption = '') => ({ source, start, end, caption });
-  const render = async (name: string, shape: ClipShape, clips: ReturnType<typeof clip>[]) => {
+  const render = async (name: string, shape: ClipShape, clips: ReturnType<typeof clip>[], label?: string) => {
     const edit = editSchema.parse({ title: 'x', shape, clips });
     const out = path.join(dir, `${name}.mp4`);
-    const result = await renderClipEdit(edit, async (source) => path.join(dir, source), (file) => copyFile(file, out), {
+    const result = await renderClipEdit({ ...edit, label }, async (source) => path.join(dir, source), (file) => copyFile(file, out), {
       ffmpeg: async (args) => { await run(args); },
       probe,
       captionsReady: async () => true,
@@ -96,6 +96,21 @@ describe.skipIf(!FFMPEG)('clip edits made with real FFmpeg', () => {
     // Nothing is drawn against either side or the bottom, where a phone hides it.
     for (const edge of ['crop=iw*0.02:ih*0.5:0:ih*0.45', 'crop=iw*0.02:ih*0.5:iw*0.98:ih*0.45', 'crop=iw:ih*0.05:0:ih*0.95']) {
       expect(await colour(dir, out, 0.5, edge)).toEqual(await colour(dir, out, 1.5, edge));
+    }
+  }, 120_000);
+
+  it('draws the label at the top of every clip, clear of the captions', async () => {
+    const clips = [clip('ai.mp4', 0, 1, 'I used to spend more on lunch than on transport.'), clip('phone.mp4', 0, 1, 'It has not leaked.')];
+    const plain = (await render('unlabelled', 'PORTRAIT', clips)).out;
+    const { out } = await render('labelled', 'PORTRAIT', clips, "Ad for Mama's Kitchen 100%. Includes clips made with AI");
+    for (const at of [0.5, 1.5]) {
+      const top = 'crop=iw*0.1:ih*0.02:iw*0.45:ih*0.102';
+      expect(await colour(dir, out, at, top)).not.toEqual(await colour(dir, plain, at, top));
+      // The very top, both sides and the captions are as they were.
+      for (const area of ['crop=iw:ih*0.08:0:0', 'crop=iw*0.02:ih*0.3:0:0', 'crop=iw*0.02:ih*0.3:iw*0.98:0', 'crop=iw:ih*0.3:0:ih*0.6']) {
+        const [now, before] = [await colour(dir, out, at, area), await colour(dir, plain, at, area)];
+        now.forEach((value, index) => expect(Math.abs(value - before[index]!)).toBeLessThanOrEqual(2));
+      }
     }
   }, 120_000);
 

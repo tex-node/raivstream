@@ -77,3 +77,17 @@ export function errorText(error: { message: string; data?: unknown }): string {
   const fields = (error.data as { zodError?: { fieldErrors?: Record<string, string[]> } } | null | undefined)?.zodError?.fieldErrors;
   return Object.values(fields ?? {}).flat()[0] ?? error.message;
 }
+
+/** Links to private videos last ten minutes, so an open page gets new ones before that. */
+export const LINK_REFRESH_MS = 8 * 60_000;
+
+/** Null when this browser cannot open the file, which some phone videos do. The export may still manage it. */
+export const readDuration = (url: string) => new Promise<number | null>((resolve) => {
+  const video = document.createElement('video');
+  const finish = (value: number | null) => { clearTimeout(timer); video.removeAttribute('src'); resolve(value); };
+  const timer = setTimeout(() => finish(null), 15_000);
+  video.preload = 'metadata';
+  video.onloadedmetadata = () => finish(Number.isFinite(video.duration) ? video.duration : null);
+  video.onerror = () => finish(null);
+  video.src = url;
+});

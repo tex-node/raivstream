@@ -23,6 +23,7 @@ export function ClipExports({ editId, title }: { editId: string; title: string }
                 <video src={row.url} controls playsInline preload="metadata" aria-label="Finished video" className="max-h-96 max-w-full rounded-xl bg-black" />
                 <div>
                   <p className="mb-2 text-sm text-[var(--noc-t4)]">{formatSeconds(row.durationSeconds ?? 0)}. Only you can see this until you share it.</p>
+                  {row.label && <p className="mb-2 text-sm text-[var(--noc-t2)]">Put this in your description too: “{row.label}.”</p>}
                   <button type="button" className="noc-btn-outline px-5" onClick={() => void downloadFile(row.url!, `${title.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'video'}.mp4`)}>
                     Download
                   </button>

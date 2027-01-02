@@ -55,6 +55,8 @@ export function buildCutArgs(opts: {
   height: number;
   /** One file per caption line. Reading the words from a file means they can never become filter commands. */
   captionFiles: string[];
+  /** The same for the label at the top of the picture. */
+  labelFiles?: string[];
   fontFile?: string | null;
 }): string[] {
   const { width, height } = opts;
@@ -63,9 +65,14 @@ export function buildCutArgs(opts: {
   const lineHeight = Math.round(size * 1.5);
   const bottom = Math.round(height * 0.88);
   const font = opts.fontFile ? `:fontfile='${filterPath(opts.fontFile)}'` : '';
-  const captions = opts.captionFiles.map((file, index) =>
+  const words = (file: string, y: number) =>
     `drawtext=textfile='${filterPath(file)}':expansion=none${font}:fontcolor=white:fontsize=${size}:box=1:boxcolor=black@0.6:boxborderw=${Math.round(size * 0.22)}`
-    + `:x=(w-text_w)/2:y=${bottom - (opts.captionFiles.length - index) * lineHeight}`);
+    + `:x=(w-text_w)/2:y=${y}`;
+  const captions = [
+    ...opts.captionFiles.map((file, index) => words(file, bottom - (opts.captionFiles.length - index) * lineHeight)),
+    // Below the strip where phones and video apps put their own buttons.
+    ...(opts.labelFiles ?? []).map((file, index) => words(file, Math.round(height * 0.1) + index * lineHeight)),
+  ];
   const picture = [
     `fps=${FPS}`,
     `scale=${width}:${height}:force_original_aspect_ratio=increase`,
@@ -113,7 +120,7 @@ async function download(url: string, file: string, doFetch: typeof fetch): Promi
  * `locate` returns a fresh address for a clip, or null when it is no longer there to use.
  */
 export async function renderClipEdit(
-  edit: { shape: ClipShape; clips: EditClip[] },
+  edit: { shape: ClipShape; clips: EditClip[]; label?: string | null },
   locate: (source: string) => Promise<string | null>,
   save: (file: string) => Promise<void>,
   deps: ClipRenderDeps = {},
@@ -126,12 +133,21 @@ export async function renderClipEdit(
   const { targetWidth: width, targetHeight: height } = deriveOutput(edit.shape, null, totalSeconds(edit.clips));
 
   // Leaving the words out without saying so would be worse than not making the video.
-  if (edit.clips.some((clip) => clip.caption) && !await captionsReady()) {
-    throw new ClipExportError('Captions cannot be added right now. Remove them, or try again later.');
+  if ((edit.label || edit.clips.some((clip) => clip.caption)) && !await captionsReady()) {
+    throw new ClipExportError(edit.label
+      ? 'Your label cannot be added right now, so the video was not made. Please try again later.'
+      : 'Captions cannot be added right now. Remove them, or try again later.');
   }
 
   const dir = await mkdtemp(path.join(os.tmpdir(), 'raivstream-clips-'));
+  const writeLines = (text: string, name: string) =>
+    Promise.all(wrapCaption(text, captionLineWidth(width, height)).map(async (line, row) => {
+      const file = path.join(dir, `${name}-${row}.txt`);
+      await writeFile(file, line, 'utf8');
+      return file;
+    }));
   try {
+    const labelFiles = await writeLines(edit.label ?? '', 'label');
     const cuts: string[] = [];
     let frameTotal = 0;
     for (const [index, clip] of edit.clips.entries()) {
@@ -150,14 +166,10 @@ export async function renderClipEdit(
       const frames = Math.floor((Math.min(clip.end, info.durationSeconds) - clip.start) * FPS + 1e-6);
       if (frames < 1) throw new ClipExportError(`${name} is trimmed past the end of its video. Trim it again.`);
 
-      const captionFiles = await Promise.all(wrapCaption(clip.caption, captionLineWidth(width, height)).map(async (line, row) => {
-        const file = path.join(dir, `caption-${index}-${row}.txt`);
-        await writeFile(file, line, 'utf8');
-        return file;
-      }));
+      const captionFiles = await writeLines(clip.caption, `caption-${index}`);
       const output = path.join(dir, `cut-${index}.mov`);
       await ffmpeg(buildCutArgs({
-        input: original, output, start: clip.start, frames, hasAudio: info.hasAudioStream, width, height, captionFiles,
+        input: original, output, start: clip.start, frames, hasAudio: info.hasAudioStream, width, height, captionFiles, labelFiles,
         fontFile: process.env.RAIVSTREAM_END_CARD_FONT,
       }), frames / FPS);
       await rm(original, { force: true });
