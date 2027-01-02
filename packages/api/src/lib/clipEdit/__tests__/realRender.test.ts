@@ -10,7 +10,7 @@ import { editSchema, type ClipShape } from '../rules';
 
 /**
  * Real FFmpeg, on clips made here. Runs only when TEST_FFMPEG names an FFmpeg program:
- *   TEST_FFMPEG=ffmpeg TEST_FONT=/path/to/font.ttf pnpm --filter @raivstream/api test:integration
+ *   TEST_FFMPEG=ffmpeg TEST_FONT=/path/to/font.ttf pnpm --filter @raivstream/api test
  */
 const FFMPEG = process.env.TEST_FFMPEG;
 const KEEP = process.env.TEST_KEEP_DIR;
