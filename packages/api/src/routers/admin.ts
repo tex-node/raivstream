@@ -17,6 +17,7 @@ import { allCircuitSnapshots } from '../lib/resilience/circuitBreaker';
 import { invalidate, invalidateFeedCaches } from '../lib/cache';
 import { creditKeys } from '../lib/credits/idempotencyKeys';
 import { recoverShareAttributionRetention } from '../lib/story/shareAttributionRetention';
+import { exportUserInsights, getUserInsight, listUserInsights, userInsightFilters } from '../lib/userInsights';
 
 export const adminRouter = router({
   // D-004 Phase 1 - organization procedures (cross-org, adminProcedure).
@@ -973,6 +974,28 @@ export const adminRouter = router({
     }),
 
   // ─── User Management ────────────────────────────────────────────────────────
+
+  /** People with their likes, followers and payments. Admins only: moderators keep `listUsers`. */
+  userInsights: adminProcedure
+    .input(userInsightFilters.extend({
+      page:     z.number().int().min(1).max(100_000).default(1),
+      pageSize: z.number().int().min(1).max(100).default(25),
+    }))
+    .query(({ ctx, input: { page, pageSize, ...filters } }) => listUserInsights(ctx.prisma, filters, page, pageSize)),
+
+  /** The same figures for one person. */
+  userInsight: adminProcedure
+    .input(z.object({ userId: z.string().min(1) }))
+    .query(({ ctx, input }) => getUserInsight(ctx.prisma, input.userId)),
+
+  /** The same people as a spreadsheet. It holds email addresses, so each download is noted in the server log. */
+  exportUserInsights: adminProcedure
+    .input(userInsightFilters)
+    .mutation(async ({ ctx, input }) => {
+      const file = await exportUserInsights(ctx.prisma, input);
+      console.info(`[admin] user spreadsheet downloaded by ${ctx.user.id}: ${file.count} people`);
+      return file;
+    }),
 
   /**
    * List users with search, filter by role/tier, and pagination.

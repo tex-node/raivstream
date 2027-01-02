@@ -6,6 +6,7 @@
  */
 
 import crypto from 'crypto';
+import { CREDIT_PACKAGES } from '@raivstream/api/src/lib/creditPacks';
 
 export const PAYSTACK_BASE = 'https://api.paystack.co';
 
@@ -22,11 +23,7 @@ export const VIEWER_PLAN = {
 
 // ─── Credit packages ─────────────────────────────────────────────────────────
 
-export const CREDIT_PACKAGES = [
-  { credits: 1_000,  amountKobo:  100_000, label: '1,000 credits',  tag: 'starter' },
-  { credits: 5_000,  amountKobo:  450_000, label: '5,000 credits',  tag: 'popular', saving: '10% off' },
-  { credits: 10_000, amountKobo:  800_000, label: '10,000 credits', tag: 'pro',     saving: '20% off' },
-] as const;
+export { CREDIT_PACKAGES };
 
 export type CreditPackageTag = typeof CREDIT_PACKAGES[number]['tag'];
 
