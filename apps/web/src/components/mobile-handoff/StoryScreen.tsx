@@ -2,6 +2,7 @@
 
 import {useState, useEffect, useRef} from 'react';
 import { ChapterCritique } from '@/components/creative/ChapterCritique';
+import { StoryGuide } from '@/components/story/StoryGuide';
 import { engineLabel } from '@/lib/storyEngine';
 import { Shell } from '@/components/layout/Shell';
 import { Skeleton, EmptyState } from '@/components/mobile/primitives';
@@ -387,6 +388,17 @@ export function StoryScreen({ projectId }: { projectId: string }) {
               })}
             </div>
 
+            <StoryGuide
+              kinds={['FINISH', 'ENDING', 'CLIFFHANGER']}
+              projectId={projectId}
+              onChanged={() => {
+                setSelected(null);
+                setEditingStory(false);
+                void utils.story.getWorkspace.invalidate({ projectId });
+                void utils.story.listChapterVersions.invalidate();
+              }}
+            />
+
             {showHistory && (
               <ChapterHistoryPanel projectId={projectId} chapterId={latestChapter.id} isR16={isR16} />
             )}
@@ -421,6 +433,7 @@ function ChapterHistoryPanel({ projectId, chapterId, isR16 }: { projectId: strin
     source === 'REWRITE_PARAGRAPH' ? 'A part was rewritten'
       : source === 'REGENERATE' ? 'The story was rewritten'
         : source === 'MANUAL' ? 'A version was restored'
+          : source === 'HOMER' ? 'A suggestion from Homer was used'
           : 'The story was edited';
 
   return (

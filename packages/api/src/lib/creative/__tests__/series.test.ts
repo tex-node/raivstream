@@ -52,6 +52,7 @@ function prismaMock(initial: { plan?: any; canon?: any }) {
       findMany: async () => series.map((s) => ({ ...s })),
       update: async ({ where, data }: any) => { const s = series.find((x) => x.id === where.id); Object.assign(s, data); return s; },
     },
+    storyGuideSuggestion: { findFirst: async () => null },
     creativeEpisode: {
       create: async ({ data }: any) => { const e = { id: `e${episodes.length + 1}`, createdAt: new Date(), updatedAt: new Date(), ...data }; episodes.push(e); return e; },
       findFirst: async ({ where }: any) => episodes.find((e) => e.id === where?.id) ?? null,

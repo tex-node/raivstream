@@ -42,6 +42,7 @@ module.exports = {
         // Deliberately OFF. Declared false rather than omitted: the deploy
         // workflow sources .env.local before pm2 start, so an omitted flag can
         // still arrive from there - which is how studio and series were live.
+        RAIVSTREAM_5_STORY_GUIDE_ENABLED: 'false',
         RAIVSTREAM_5_STUDIO_ENABLED: 'false',
         RAIVSTREAM_5_SERIES_ENABLED: 'false',
         RAIVSTREAM_5_AUDIO_ENABLED: 'false'
@@ -70,6 +71,7 @@ module.exports = {
         // Deliberately OFF. Declared false rather than omitted: the deploy
         // workflow sources .env.local before pm2 start, so an omitted flag can
         // still arrive from there - which is how studio and series were live.
+        RAIVSTREAM_5_STORY_GUIDE_ENABLED: 'false',
         RAIVSTREAM_5_STUDIO_ENABLED: 'false',
         RAIVSTREAM_5_SERIES_ENABLED: 'false',
         RAIVSTREAM_5_AUDIO_ENABLED: 'false'

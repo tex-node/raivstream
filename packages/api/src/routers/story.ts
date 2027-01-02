@@ -56,6 +56,7 @@ import {
   sequenceRuntime,
   sequenceSnapshot,
 } from '../lib/sequencePlanning';
+import { carriedCliffhanger } from '../lib/homer/storyGuideService';
 import {
   ACTIVE_MOVIE_RENDER_STATUSES,
   MOVIE_RENDER_FEATURE_KEY,
@@ -4781,7 +4782,9 @@ export const storyRouter = router({
       }
 
       const audienceMode = resolveAudienceMode(ctx, project.audienceMode as StoryAudienceMode);
+      const lastChapter = project.chapters[project.chapters.length - 1]!;
       const story = await storyTextService.continueStory({
+        carryOver: await carriedCliffhanger(ctx.prisma, { chapterId: lastChapter.id }, lastChapter.body),
         projectTitle: project.title,
         originalIdea: project.originalIdea ?? project.logline ?? project.title,
         previousChapters: project.chapters.map((chapter) => ({

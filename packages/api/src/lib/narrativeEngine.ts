@@ -250,6 +250,7 @@ export class ClaudeNarrativeEngineProvider implements StoryTextProvider {
     originalIdea: string;
     previousChapters: Array<{ chapterNumber: number; title: string; summary: string; body: string }>;
     audienceMode: StoryAudienceMode;
+    carryOver?: string | null;
   }, opts?: { userId?: string | null }): Promise<GeneratedStory> {
     if (!this.enabled || !shouldUseNarrativeEngine(opts?.userId, this.env)) {
       return this.fallback.continueStory(params);
@@ -260,6 +261,7 @@ export class ClaudeNarrativeEngineProvider implements StoryTextProvider {
         `Original idea: ${params.originalIdea}`,
         `Audience mode: ${params.audienceMode}`,
         `Previous chapters: ${JSON.stringify(params.previousChapters)}`,
+        ...(params.carryOver ? [params.carryOver] : []),
         `Write chapter ${params.previousChapters.length + 1}. Return JSON with title, summary, body, ageRange, mainCharacterName, supportingCharacters, theme, sceneHints, and characterMemory.`,
       ].join('\n');
       let content = await this.complete(buildNarrativeSystem(params.audienceMode, true), baseUser);

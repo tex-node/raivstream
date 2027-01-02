@@ -8,6 +8,7 @@ import { NewEpisodePanel } from '@/components/creative/series/NewEpisodePanel';
 import { EpisodeList } from '@/components/creative/series/EpisodeList';
 import { CanonPanel } from '@/components/creative/series/CanonPanel';
 import { SeriesMemoryPanel } from '@/components/creative/series/SeriesMemoryPanel';
+import { StoryGuide } from '@/components/story/StoryGuide';
 import { Navbar } from '@/components/layout/Navbar';
 
 export default function SeriesPage() {
@@ -19,7 +20,7 @@ export default function SeriesPage() {
   const episodesQuery = trpc.creative.series.episode.list.useQuery({ seriesId }, { enabled: Boolean(isLoaded && isSignedIn && seriesId) });
   const contextQuery = trpc.creative.series.context.get.useQuery({ seriesId }, { enabled: Boolean(isLoaded && isSignedIn && seriesId) });
 
-  if (seriesQuery.isLoading) {
+  if (seriesQuery.isPending) {
     return <div className="flex min-h-screen items-center justify-center bg-[var(--noc-page)] text-[var(--noc-t4)]">Loading series…</div>;
   }
   if (seriesQuery.error) {
@@ -45,6 +46,18 @@ export default function SeriesPage() {
           <p className="text-[10px] font-black uppercase tracking-widest text-[var(--noc-t6)]">Episodes</p>
           <EpisodeList episodes={episodes} />
         </section>
+        {latestEpisode && (
+          <StoryGuide
+            note={`Cliffhanger for the latest episode, “${latestEpisode.title}”. The next episode you create picks it up.`}
+            kinds={['CLIFFHANGER']}
+            seriesId={seriesId}
+            onChanged={() => {
+              void seriesQuery.refetch();
+              void episodesQuery.refetch();
+              void contextQuery.refetch();
+            }}
+          />
+        )}
         <CanonPanel canon={series.canon} />
         <SeriesMemoryPanel memory={series.memory} />
         {contextQuery.data && (

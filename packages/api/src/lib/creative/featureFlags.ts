@@ -42,6 +42,8 @@ export const CREATIVE_FLAGS = {
   STUDIO_ENABLED: 'RAIVSTREAM_5_STUDIO_ENABLED',
   /** Audio, music & final output pipeline (Phase 6). */
   AUDIO_ENABLED: 'RAIVSTREAM_5_AUDIO_ENABLED',
+  /** Homer as a story guide (HOMER-1). Off until real suggestions have been read in every style and on the kids site. */
+  STORY_GUIDE_ENABLED: 'RAIVSTREAM_5_STORY_GUIDE_ENABLED',
 } as const;
 
 export type CreativeFlagKey = keyof typeof CREATIVE_FLAGS;
@@ -103,4 +105,9 @@ export function isCreativeStudioEnabled(env: NodeJS.ProcessEnv = process.env): b
 /** Audio, music & final output pipeline (Phase 6). */
 export function isCreativeAudioEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return isCreativeEnabled(env) && flagOn('AUDIO_ENABLED', env);
+}
+
+/** Homer as a story guide: ideas, next parts, endings and cliffhangers. */
+export function isStoryGuideEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return isCreativeEnabled(env) && flagOn('STORY_GUIDE_ENABLED', env);
 }

@@ -6,7 +6,7 @@
  */
 import type { PrismaClient } from '@raivstream/database';
 
-export const CHAPTER_VERSION_SOURCES = ['EDIT', 'REWRITE_PARAGRAPH', 'REGENERATE', 'MANUAL'] as const;
+export const CHAPTER_VERSION_SOURCES = ['EDIT', 'REWRITE_PARAGRAPH', 'REGENERATE', 'MANUAL', 'HOMER'] as const;
 export type ChapterVersionSource = (typeof CHAPTER_VERSION_SOURCES)[number];
 
 /** Keep at most this many versions per chapter (newest win). */

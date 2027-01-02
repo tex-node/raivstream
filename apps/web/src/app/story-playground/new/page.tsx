@@ -8,6 +8,7 @@ import { Navbar } from '@/components/layout/Navbar';
 import { MultiShotControls } from '@/components/story/MultiShotControls';
 import { EnableCinematicButton } from '@/components/story/EnableCinematicButton';
 import { useR16 } from '@/lib/r16';
+import { StoryGuide } from '@/components/story/StoryGuide';
 import { trpc } from '@/lib/trpc';
 import { useUser } from '@/lib/auth';
 import { SCENE_IMAGE_MODEL_OPTIONS, DEFAULT_SCENE_IMAGE_MODEL, type SceneImageModel } from '@/lib/sceneImageModels';
@@ -1279,6 +1280,10 @@ export default function StoryPlaygroundPage() {
                 <ChevronRight size={22} />
               </button>
             </div>
+
+            {isSignedIn && !isEducationalMode && (
+              <StoryGuide className="lg:col-start-1 lg:row-start-2" kinds={['IDEA']} idea={idea} onIdea={setIdea} />
+            )}
 
             <div className="rounded-2xl border border-[rgba(233,233,237,0.10)] bg-[rgba(233,233,237,0.04)] p-5">
               <h2 className="mb-3 text-lg font-black">Try one of these</h2>
