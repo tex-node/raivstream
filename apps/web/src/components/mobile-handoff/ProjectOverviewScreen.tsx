@@ -4,9 +4,11 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Shell } from '@/components/layout/Shell';
 import { ExportPublishControls } from '@/components/story/ExportPublishControls';
+import { OldStyleNotice } from '@/components/story/OldStyleNotice';
 import { Skeleton, SectionLabel } from '@/components/mobile/primitives';
 import { gradientPlaceholder } from '@/lib/mobileFormat';
 import { useR16 } from '@/lib/r16';
+import { storyStyleName } from '@/lib/storyVisualStyleOptions';
 import { trpc } from '@/lib/trpc';
 import { useUser } from '@/lib/auth';
 import { useTrackTab } from './useTrackTab';
@@ -117,13 +119,15 @@ export function ProjectOverviewScreen({ projectId }: { projectId: string }) {
               }}
             >
               <span style={{ fontSize: 10.5, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--noc-pink-tint)', fontWeight: 600 }}>
-                {project.visualStyle ?? 'Story'} · {pct}% done
+                {storyStyleName(project.visualStyle, isR16) ?? 'Story'} · {pct}% done
               </span>
               <h1 style={{ fontSize: 24, fontWeight: 500, color: 'var(--noc-t1)', margin: '2px 0 0', textWrap: 'balance' as any }}>{project.title}</h1>
             </div>
           </div>
 
           <div className="flex flex-col gap-[18px] px-[18px] pt-4 lg:px-0 lg:pt-0 lg:mt-6">
+            <OldStyleNotice project={project} isR16={isR16} />
+
             {/* Full-story export + publish: the worker assembles the MP4, then the
                 result can go to the feed. Kept next to the primary action so the
                 end of the pipeline is visible from the Overview. */}
