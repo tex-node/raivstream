@@ -20,6 +20,7 @@ const ROUTE_BUCKETS: ReadonlySet<BucketName> = new Set<BucketName>([
   'authRefresh',
   'authGoogleLogin',
   'authPasswordReset',
+  'authPasswordSet',
 ]);
 
 /** Extract the real client IP from a Next.js Request. */

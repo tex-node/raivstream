@@ -1,9 +1,14 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@raivstream/database';
 import { resetPassword } from '@raivstream/api/src/lib/authService';
+import { rateLimitRoute } from '@/lib/rateLimit';
 
 export async function POST(req: Request) {
   try {
+    // 10 attempts per 15 minutes per connection
+    const limited = await rateLimitRoute(req, 'authPasswordSet');
+    if (limited) return limited;
+
     const body = await req.json() as { token?: string; password?: string };
     const { token = '', password = '' } = body;
 
