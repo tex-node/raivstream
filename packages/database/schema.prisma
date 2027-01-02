@@ -956,6 +956,7 @@ model ClipEdit {
   title     String
   shape     String
   clips     Json // [{ source, start, end, caption }] (lib/clipEdit/rules)
+  guide     Json? // the answers of a guided UGC video (lib/clipEdit/guide); clips are worked out from them
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
   exports   ClipEditExport[]
@@ -974,6 +975,8 @@ model ClipEditExport {
   sourceHash      String
   shape           String
   clips           Json
+  label           String? // drawn on the whole video: paid, gifted or made with AI
+  madeWithAi      Boolean                @default(false)
   fileRef         String? // private reference (lib/privateMedia), never an address
   durationSeconds Float?
   errorMessage    String?

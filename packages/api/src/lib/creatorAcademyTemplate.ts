@@ -5,7 +5,7 @@
  * layout here is headings in capitals, numbered steps and blank lines.
  *
  * The rule from `rushAcademyTemplate.ts` holds: a lesson must not promise what the code cannot deliver. Where the product
- * has a gap today (for example, no tool that joins clips from different places) the lesson teaches the working route and
+ * has a gap today the lesson teaches the working route and
  * says so. When a gap closes, change the lesson.
  *
  * `CREATOR_COURSE_EXAMPLES` are the worked examples the lessons quote. The tests run them through the real intent
@@ -776,20 +776,21 @@ STEP 1. FILM (20 minutes)
 - Check what is behind you: no letters, screens, street signs, school or work names, and no one who has not agreed.
 
 STEP 2. JOIN (15 minutes)
-Raivstream does not yet have a tool that joins phone clips with AI clips, so use the video editor on your phone.
-1. Put your five lines in order.
-2. Cut the silence at the start and end of each one.
-3. Lay your cutaway over the join between hook and moment.
-4. Add captions if your editor has them. Many people watch without sound.
-5. Export upright. 20 to 30 seconds is right.
+1. Open Create, then Upload a video. Upload your phone clips and untick Public on each, so they stay out of the feed.
+2. Open Create, then UGC video. Type your five lines and choose a video for each.
+3. Put your cutaway in Extra shot, between hook and moment.
+4. Set the start and end of each clip, so the silence is cut.
+5. Keep the captions on. Many people watch without sound. 20 to 30 seconds is right.
 
 STEP 3. LABEL (3 minutes)
-On the video or in the description, write what is true:
-- "Includes a clip made with AI."
-- "Gifted by..." or "Ad", if it was.
+Under Be open about it, answer what is true. Raivstream writes the label on the video for you:
+- "Includes clips made with AI."
+- "Gift from..." or "Ad for...", if it was.
+Then press Make the video. It can take a few minutes.
 
-STEP 4. UPLOAD (7 minutes)
-Open Create, then Upload a video. It should be upright and 15 to 60 seconds long. Add a title and a description with your label. Publishing puts it where other people can see it, so watch it once more first. If you would rather keep it out of the feed, untick Public. You can still hand it in, and only your class teachers will see it there.
+STEP 4. HAND IN OR PUBLISH (7 minutes)
+To hand it in, choose it in the assignment. You do not need to publish it.
+To publish it, press Download, then open Create and Upload a video. It should be upright and 15 to 60 seconds long. Add a title and a description with your label. Publishing puts it where other people can see it, so watch it once more first.
 
 A GOOD TITLE
 Say what she will find out: "Did my lunch boxes survive the bus?" is better than "Meal prep vlog".

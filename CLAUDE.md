@@ -47,7 +47,7 @@ packages/api/src/lib/contentScanner.ts   — scanAndUpdateVideo() — OpenAI omn
 packages/api/src/lib/r2.ts            — uploadBufferToR2(), mirrorUrlToR2() — server-side R2 uploads for AI generation output
 packages/api/src/lib/privateMedia.ts   - personal uploads (own photos, recordings, New film pictures): private bucket, stored as raiv-private:/// references; call openPrivateMedia() just before a provider or safety check fetches one
 packages/api/src/routers/savedAvatar.ts - "My avatar": saved private photos with consent record, plus delete-all for a person's own uploads; UI in components/media/MyAvatar.tsx and the mobile Avatar tab
-packages/api/src/lib/clipEdit/           - clip editor: rules, FFmpeg render and save/export service; shares the export.story queue, writes private files, charges nothing; page at /clip-editor (blocked on R16)
+packages/api/src/lib/clipEdit/           - clip editor: rules, FFmpeg render and save/export service; shares the export.story queue, writes private files, charges nothing; page at /clip-editor (blocked on R16). guide.ts holds the guided UGC rules shared by the server and /ugc (five parts, AI refused as proof, label drawn on the whole video); aiSources.ts treats every clip as AI unless it is the person's own upload
 packages/api/src/lib/academyVideos.ts - finished videos a student can hand in (AcademySubmission.submittedAssetId = "source:id"), looked up as the student's own each time
 packages/api/src/lib/analytics.ts     - first-party event tracking for Story Playground funnel and feedback
 packages/api/src/lib/academyTemplates.ts - reusable Academy filmmaking course and rubric templates

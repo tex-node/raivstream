@@ -2,6 +2,7 @@
 
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { GUIDE_PARTS, MAX_BRAND_LENGTH, PAID_ANSWERS, type Guide, type GuidePart } from './guide';
 
 export const CLIP_LIMITS = {
   maxClips: 20,
@@ -26,19 +27,25 @@ const oneLine = (value: string) => value.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 const hundredths = (value: number) => Math.round(value * 100) / 100;
 const seconds = z.number().finite().min(0).max(4 * 60 * 60).transform(hundredths);
 
-const clipSchema = z
-  .object({
-    /** "upload:abc": which of the person's own videos. Never an address. */
-    source: z.string().min(3).max(100),
-    start: seconds,
-    end: seconds,
-    caption: z
-      .string()
-      .max(CLIP_LIMITS.maxCaptionLength, `A caption can have up to ${CLIP_LIMITS.maxCaptionLength} characters.`)
-      .transform(oneLine)
-      .refine((text) => !EMOJI.test(text), 'Captions cannot show emoji. Please use words.'),
-  })
-  .refine((clip) => hundredths(clip.end - clip.start) >= CLIP_LIMITS.minClipSeconds, 'Each clip must be at least half a second long.');
+/** Words drawn on the video. */
+const drawnText = (max: number, name: string) => z
+  .string()
+  .max(max, `${name} can have up to ${max} characters.`)
+  .transform(oneLine)
+  .refine((text) => !EMOJI.test(text), `${name} cannot show emoji. Please use words.`);
+
+const trimSchema = z.object({
+  /** "upload:abc": which of the person's own videos. Never an address. */
+  source: z.string().min(3).max(100),
+  start: seconds,
+  end: seconds,
+});
+const longEnough = (clip: { start: number; end: number }) => hundredths(clip.end - clip.start) >= CLIP_LIMITS.minClipSeconds;
+const TOO_SHORT = 'Each clip must be at least half a second long.';
+
+const clipSchema = trimSchema
+  .extend({ caption: drawnText(CLIP_LIMITS.maxCaptionLength, 'A caption') })
+  .refine(longEnough, TOO_SHORT);
 
 export type EditClip = z.output<typeof clipSchema>;
 export type ClipShape = (typeof CLIP_SHAPES)[number];
@@ -52,20 +59,36 @@ export const clipListSchema = z
   .max(CLIP_LIMITS.maxClips, `A video can have up to ${CLIP_LIMITS.maxClips} clips.`)
   .refine((clips) => totalSeconds(clips) <= CLIP_LIMITS.maxTotalSeconds, `The finished video can be up to ${CLIP_LIMITS.maxTotalSeconds / 60} minutes long.`);
 
-export const editSchema = z.object({
-  title: z.string().max(CLIP_LIMITS.maxTitleLength).transform(oneLine).pipe(z.string().min(1, 'Give the video a name.')),
-  shape: z.enum(CLIP_SHAPES),
-  clips: clipListSchema,
-});
+const titleSchema = z.string().max(CLIP_LIMITS.maxTitleLength).transform(oneLine).pipe(z.string().min(1, 'Give the video a name.'));
+
+export const editSchema = z.object({ title: titleSchema, shape: z.enum(CLIP_SHAPES), clips: clipListSchema });
+
+const everyPart = <T extends z.ZodTypeAny>(value: T) =>
+  z.object(Object.fromEntries(GUIDE_PARTS.map(({ id }) => [id, value])) as Record<GuidePart, T>);
+
+/** Saved while unfinished, so nothing here says what is missing. `guideProblems` does, before a video is made. */
+export const guideSchema = z.object({
+  words: everyPart(drawnText(CLIP_LIMITS.maxCaptionLength, 'A line')),
+  clips: everyPart(trimSchema.refine(longEnough, TOO_SHORT).nullable()),
+  captions: z.boolean(),
+  paid: z.enum(PAID_ANSWERS),
+  brand: drawnText(MAX_BRAND_LENGTH, 'The name'),
+  usedIt: z.boolean(),
+  aiInUploads: z.boolean(),
+}) satisfies z.ZodType<Guide, z.ZodTypeDef, unknown>;
+
+export const guidedEditSchema = z.object({ title: titleSchema, shape: z.enum(CLIP_SHAPES), guide: guideSchema });
 
 /** Everything a person typed that will be read by others. */
-export const textToCheck = (edit: { title: string; clips: EditClip[] }): string =>
-  [edit.title, ...edit.clips.map((clip) => clip.caption)].filter(Boolean).join('\n');
+export const textToCheck = (edit: { title: string; clips: EditClip[]; guide?: Guide | null }): string =>
+  [edit.title, ...(edit.guide ? [...GUIDE_PARTS.map(({ id }) => edit.guide!.words[id]), edit.guide.brand] : edit.clips.map((clip) => clip.caption))]
+    .filter(Boolean)
+    .join('\n');
 
-/** The same clips, order, trims, captions and shape always give the same value. */
-export function editFingerprint(shape: string, clips: EditClip[]): string {
+/** The same clips, order, trims, captions, shape and label always give the same value. */
+export function editFingerprint(shape: string, clips: EditClip[], label: string | null = null): string {
   const parts = clips.map(({ source, start, end, caption }) => [source, start, end, caption]);
-  return createHash('sha256').update(JSON.stringify([RENDERER_VERSION, shape, parts])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([RENDERER_VERSION, shape, parts, ...(label ? [label] : [])])).digest('hex');
 }
 
 /** Roughly how wide a letter is, as a share of the font size. Set for a wide font, so real lines come out shorter. */

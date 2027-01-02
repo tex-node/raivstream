@@ -58,5 +58,8 @@ describe('clip edit rules', () => {
     const args = buildCutArgs({ input: 'in', output: 'out', start: 1, frames: 30, hasAudio: false, width: 1080, height: 1920, captionFiles: ['C:/tmp/c.txt'] });
     expect(args.join(' ')).toContain("textfile='C\\:/tmp/c.txt':expansion=none");
     expect(args.join(' ')).toContain('anullsrc');
+    const label = (labelFiles: string[]) => buildCutArgs({ input: 'in', output: 'out', start: 1, frames: 30, hasAudio: false, width: 1080, height: 1920, captionFiles: ['C:/tmp/c.txt'], labelFiles });
+    expect(label([])).toEqual(args);
+    expect(label(['C:/tmp/l.txt']).join(' ')).toMatch(/l\.txt':expansion=none.*:y=192,/);
   });
 });

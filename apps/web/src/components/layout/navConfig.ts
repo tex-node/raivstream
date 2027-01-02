@@ -64,6 +64,7 @@ export function destinationsFor({ signedIn, username, isR16, canAdmin }: NavAudi
         { href: '/generate', label: 'AI Studio', hint: 'One image or one clip' },
         { href: '/director', label: 'Director', hint: 'Turn a scene brief into shot prompts' },
         { href: '/avatar', label: 'Avatar', hint: 'Make a photo speak' },
+        { href: '/ugc', label: 'UGC video', hint: 'Show something you use, step by step' },
         { href: '/clip-editor', label: 'Clip editor', hint: 'Join, trim and caption your videos' },
         { href: '/upload', label: 'Upload a video', hint: 'Publish your own footage' },
         { href: '/story-studio', label: 'Advanced story studio', hint: 'The older, denser story editor' },

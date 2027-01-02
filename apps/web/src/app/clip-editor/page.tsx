@@ -8,28 +8,16 @@ import { Navbar } from '@/components/layout/Navbar';
 import { ClipCard } from '@/components/clips/ClipCard';
 import { ClipExports } from '@/components/clips/ClipExports';
 import { trpc } from '@/lib/trpc';
-import { draftProblem, draftSeconds, emptyDraft, errorText, formatSeconds, moveClip, toInput, type ClipShape, type Draft, type DraftClip } from '@/lib/clipEditor';
+import { draftProblem, draftSeconds, emptyDraft, errorText, formatSeconds, LINK_REFRESH_MS, moveClip, readDuration, toInput, type ClipShape, type Draft, type DraftClip } from '@/lib/clipEditor';
 
 const SHAPES: Array<{ id: ClipShape; label: string }> = [
   { id: 'PORTRAIT', label: 'Tall (phone)' },
   { id: 'SQUARE', label: 'Square' },
   { id: 'LANDSCAPE', label: 'Wide' },
 ];
-const LINK_REFRESH_MS = 8 * 60_000;
 
 let keys = 0;
 const newKey = () => `clip-${(keys += 1)}`;
-
-/** Null when this browser cannot open the file, which some phone videos do. The export may still manage it. */
-const readDuration = (url: string) => new Promise<number | null>((resolve) => {
-  const video = document.createElement('video');
-  const finish = (value: number | null) => { clearTimeout(timer); video.removeAttribute('src'); resolve(value); };
-  const timer = setTimeout(() => finish(null), 15_000);
-  video.preload = 'metadata';
-  video.onloadedmetadata = () => finish(Number.isFinite(video.duration) ? video.duration : null);
-  video.onerror = () => finish(null);
-  video.src = url;
-});
 
 export default function ClipEditorPage() {
   const utils = trpc.useUtils();
@@ -54,6 +42,7 @@ export default function ClipEditorPage() {
     [current.data, library.data],
   );
   const limits = mine.data?.limits;
+  const edits = mine.data?.edits.filter((edit) => !edit.guided) ?? [];
   const input = toInput(draft);
   const unsaved = JSON.stringify(input) !== savedAs;
   const busy = save.isPending || startExport.isPending || remove.isPending;
@@ -139,12 +128,13 @@ export default function ClipEditorPage() {
         <h1 className="text-3xl font-black text-[var(--noc-t1)]">Clip editor</h1>
         <p className="mt-2 max-w-2xl text-sm text-[var(--noc-t4)]">
           Join your phone videos and AI videos into one. Choose the order, trim each clip, add captions, then export.
+          {' '}Showing something you use? <Link href="/ugc" className="underline">Make a UGC video step by step</Link>.
         </p>
 
         {mine.isLoading && <p role="status" className="mt-6 text-sm text-[var(--noc-t4)]">Loading…</p>}
         {mine.error && !mine.data && <p role="alert" className="mt-6 text-sm font-semibold text-[var(--noc-pink-tint)]">The editor could not be loaded. Refresh the page to try again.</p>}
 
-        {(mine.data?.edits.length ?? 0) > 0 && (
+        {edits.length > 0 && (
           <div className="mt-6 flex flex-wrap items-end gap-3">
             <div className="min-w-0 flex-1">
               <label htmlFor="edit" className="mb-1 block text-xs text-[var(--noc-t4)]">My edits</label>
@@ -156,7 +146,7 @@ export default function ClipEditorPage() {
                 className="w-full rounded-lg border border-[var(--noc-hairline)] bg-[var(--noc-page)] px-3 py-2.5 text-base text-[var(--noc-t1)]"
               >
                 <option value="">New video</option>
-                {mine.data?.edits.map((edit) => <option key={edit.id} value={edit.id}>{edit.title}</option>)}
+                {edits.map((edit) => <option key={edit.id} value={edit.id}>{edit.title}</option>)}
               </select>
             </div>
             {editId && <button type="button" disabled={busy} onClick={() => void onDelete()} className="noc-btn-outline px-4">Delete</button>}

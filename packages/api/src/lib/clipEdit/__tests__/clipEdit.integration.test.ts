@@ -16,6 +16,7 @@ vi.mock('@aws-sdk/client-s3', async (original) => ({
 
 import { appRouter } from '../../../index';
 import { handleStoryExportJob } from '../../jobs/exportJob';
+import type { Guide } from '../guide';
 import { runClipExport, sweepStuckClipExports } from '../service';
 
 const url = process.env.TEST_DATABASE_URL ?? 'postgresql://postgres@localhost:5433/raivstream_phase6d_test';
@@ -30,7 +31,7 @@ const edit = (source: string, over: object = {}) => ({
   title: 'Market day', shape: 'PORTRAIT' as const, clips: [{ source, start: 0, end: 2, caption: 'Fresh today', ...over }],
 });
 const video = (creatorId: string, over: object = {}) => db.video.create({
-  data: { creatorId, title: 'Phone clip', thumbnailUrl: '', duration: 10, status: 'READY', isPublic: false, mp4Url: 'https://cdn.test/raw/a.mp4', ...over },
+  data: { creatorId, title: 'Phone clip', thumbnailUrl: '', duration: 10, status: 'READY', isPublic: false, mp4Url: 'https://cdn.test/raw/a.mp4', rawVideoUrl: 'raw/a.mp4', ...over },
 });
 
 /** Pretends each file is ten seconds long, and the finished file exactly as long as its cuts. */
@@ -221,5 +222,99 @@ describe('clip editor', () => {
     const made = (await call(ada).clips()).find((clip) => clip.source === `edit:${exportId}`);
     expect(made).toMatchObject({ title: 'Market day', madeIn: 'Clip editor', url: expect.stringContaining('sig=1') });
     await expect(call(bola).save(edit(`edit:${exportId}`))).rejects.toThrow('not one of your finished videos');
+  });
+});
+
+describe('guided UGC video', () => {
+  const words = { hook: 'I used to spend more on lunch.', cutaway: '', moment: 'I packed five of these.', proof: 'No leaks.', honest: 'They are not small.', next: 'Size in my caption.' };
+  const guide = (source: string, over: Partial<Guide> = {}): Guide => {
+    const part = { source, start: 0, end: 2 };
+    return { words, clips: { hook: part, cutaway: null, moment: part, proof: part, honest: part, next: part }, captions: true, paid: 'NO', brand: '', usedIt: true, aiInUploads: false, ...over };
+  };
+  const input = (value: Guide) => ({ title: 'My lunch boxes', shape: 'PORTRAIT' as const, guide: value });
+  const filmed = async () => `upload:${(await video(ada)).id}`;
+  const aiClip = async () => `generated:${(await db.generationJob.create({ data: { userId: ada, model: 'WAN_25', prompt: 'x', status: 'COMPLETED', outputUrl: 'https://cdn.test/ai.mp4' } as never })).id}`;
+  const exported = (id: string) => db.clipEditExport.findFirstOrThrow({ where: { editId: id }, orderBy: { createdAt: 'desc' } });
+
+  it('saves an unfinished video and refuses to make it, naming what is missing', async () => {
+    const source = await filmed();
+    const empty = { hook: null, cutaway: null, moment: null, proof: null, honest: null, next: null };
+    const { id } = await call(ada).saveGuided(input(guide(source, { clips: empty, paid: 'UNANSWERED', usedIt: false })));
+    expect((await call(ada).get({ id })).guide?.words.hook).toBe(words.hook);
+    await expect(call(ada).export({ id })).rejects.toThrow('Hook: choose a video.');
+
+    for (const [over, message] of [
+      [{ words: { ...words, honest: ' ' } }, 'Honest note: write your line.'],
+      [{ paid: 'UNANSWERED' }, 'paid or given it free'],
+      [{ paid: 'GIFT' }, 'who paid you or gave it'],
+      [{ usedIt: false }, 'used it yourself'],
+    ] as Array<[Partial<Guide>, string]>) {
+      await call(ada).saveGuided({ ...input(guide(source, over)), id });
+      await expect(call(ada).export({ id })).rejects.toThrow(message);
+    }
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('puts the parts in order with captions, and draws no label when there is nothing to declare', async () => {
+    const source = await filmed();
+    const { id } = await call(ada).saveGuided(input(guide(source)));
+    await call(ada).export({ id });
+    const row = await exported(id);
+    expect((row.clips as Array<{ caption: string }>).map((clip) => clip.caption)).toEqual([words.hook, words.moment, words.proof, words.honest, words.next]);
+    expect(row).toMatchObject({ label: null, madeWithAi: false });
+  });
+
+  it('labels AI clips and gifts by itself, and hands the label to the renderer', async () => {
+    const source = await filmed();
+    const { id } = await call(ada).saveGuided(input(guide(source, { clips: { ...guide(source).clips, cutaway: { source: await aiClip(), start: 0, end: 4 } }, paid: 'GIFT', brand: 'Mama Kitchen' })));
+    await call(ada).export({ id });
+    const row = await exported(id);
+    expect(row).toMatchObject({ label: 'Gift from Mama Kitchen. Includes clips made with AI', madeWithAi: true });
+    const made: string[][] = [];
+    expect(await runClipExport(db, row.id, fakeRender(made))).toBe('READY');
+    expect(made.slice(0, 6).every((args) => args.join(' ').includes('label-0.txt'))).toBe(true);
+    expect((await call(ada).exports({ id }))[0]).toMatchObject({ label: row.label });
+    // A label that cannot be drawn stops the video.
+    await call(ada).saveGuided({ ...input(guide(source, { captions: false, aiInUploads: true })), id });
+    const { id: second } = await call(ada).export({ id });
+    await runClipExport(db, second, { ...fakeRender(), captionsReady: async () => false });
+    expect((await db.clipEditExport.findUniqueOrThrow({ where: { id: second } })).errorMessage).toContain('label cannot be added');
+  });
+
+  it('never accepts AI as proof, including a published AI film and an edit that holds an AI clip', async () => {
+    const source = await filmed();
+    const ai = await aiClip();
+    const film = `upload:${(await video(ada, { rawVideoUrl: null })).id}`;
+    const { id: editId } = await call(ada).save(edit(ai));
+    const { id: exportId } = await call(ada).export({ id: editId });
+    await runClipExport(db, exportId, fakeRender());
+    const list = await call(ada).clips();
+    for (const proof of [ai, film, `edit:${exportId}`]) {
+      expect(list.find((item) => item.source === proof)?.madeWithAi).toBe(true);
+      const { id } = await call(ada).saveGuided(input(guide(source, { clips: { ...guide(source).clips, proof: { source: proof, start: 0, end: 2 } } })));
+      await expect(call(ada).export({ id })).rejects.toThrow('not proof');
+    }
+    expect(list.find((item) => item.source === source)?.madeWithAi).toBe(false);
+  });
+
+  it('keeps guided videos out of the clip editor, and other people out of both', async () => {
+    const source = await filmed();
+    const { id } = await call(ada).saveGuided(input(guide(source, { aiInUploads: true })));
+    const plain = await call(ada).save(edit(source));
+    // Otherwise the label could be removed by saving the same video as an ordinary edit.
+    await expect(call(ada).save({ ...edit(source), id })).rejects.toThrow('not found');
+    await expect(call(ada).saveGuided({ ...input(guide(source)), id: plain.id })).rejects.toThrow('not found');
+    await expect(call(bola).saveGuided({ ...input(guide(source)), id })).rejects.toThrow('not found');
+    await expect(call(bola).saveGuided(input(guide(source)))).rejects.toThrow('not one of your finished videos');
+    await expect(call(ada, true).saveGuided(input(guide(source)))).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect((await call(ada).list()).edits.map((item) => [item.id, item.guided]).sort()).toEqual([[id, true], [plain.id, false]].sort());
+  });
+
+  it('checks every line and the brand name, even with captions off', async () => {
+    const source = await filmed();
+    await call(ada).saveGuided(input(guide(source, { captions: false, paid: 'PAID', brand: 'Oriwa' })));
+    expect(moderatePrompt).toHaveBeenLastCalledWith(['My lunch boxes', words.hook, words.moment, words.proof, words.honest, words.next, 'Oriwa'].join('\n'));
+    moderatePrompt.mockResolvedValueOnce({ allowed: false, reason: 'Not allowed.' });
+    await expect(call(ada).saveGuided(input(guide(source, { brand: 'bad' })))).rejects.toThrow('Not allowed.');
   });
 });
