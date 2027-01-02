@@ -98,7 +98,11 @@ const handler = (req: Request) => {
         }
       }
 
-      return { prisma, user, userId, isR16, ip };
+      return {
+        prisma, user, userId, isR16, ip,
+        classId:       req.headers.get('x-raiv-class'),
+        ownCreditsFor: req.headers.get('x-raiv-own-credits'),
+      };
     },
     responseMeta() {
       return {

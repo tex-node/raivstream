@@ -18,6 +18,11 @@ const SOURCE = readFileSync(join(__dirname, '..', 'components', 'providers', 'TR
 const mutation = (path: string) => ({ options: { mutationKey: path.split('.') } });
 
 describe('which mutations spend credits', () => {
+  it('recognises the nested key tRPC really sends', () => {
+    expect(spendsCredits({ options: { mutationKey: [['generation', 'create']] } })).toBe(true);
+    expect(spendsCredits({ options: { mutationKey: [['user', 'updateProfile']] } })).toBe(false);
+  });
+
   it('recognises every enumerated spending path', () => {
     for (const path of [
       'generation.create',

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Navbar } from '@/components/layout/Navbar';
 import { useUser } from '@/lib/auth';
 import { trpc } from '@/lib/trpc';
+import { useClassWork } from '@/lib/classWork';
 import { LowBalanceWarning } from '@/components/credits/LowBalanceWarning';
 
 type GenerationMode = 'image' | 'video';
@@ -58,6 +59,7 @@ export default function GeneratePage() {
     undefined, { enabled: isSignedIn }
   );
   const balance = balanceData?.balance ?? 0;
+  const classWork = useClassWork();
 
   // Filter models by mode, excluding always-hidden models as a client-side safety net
   const visibleModels = (models ?? []).filter(
@@ -224,7 +226,7 @@ export default function GeneratePage() {
                   d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
               <span className="text-white font-semibold text-sm">{balance.toLocaleString()}</span>
-              <span className="text-[var(--noc-t5)] text-xs">credits</span>
+              <span className="text-[var(--noc-t5)] text-xs">{classWork ? 'of your own credits' : 'credits'}</span>
               <a href="/credits" className="text-[var(--noc-magenta)] hover:text-[var(--noc-pink-tint)] text-xs font-medium ml-1 transition-colors">+ Buy</a>
             </div>
           )}

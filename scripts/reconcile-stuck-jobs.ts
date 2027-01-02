@@ -35,6 +35,11 @@ async function main() {
       const debit = await prisma.creditTransaction.findFirst({
         where: { referenceId: String(job.id), amount: { lt: 0 } },
         select: { amount: true, featureKey: true },
+      }) ?? await prisma.academyCreditEntry.findFirst({
+        // A class pool paid for it.
+        where: { referenceId: String(job.id), type: 'SPEND' },
+        orderBy: { createdAt: 'desc' },
+        select: { amount: true, featureKey: true },
       });
       const cost = Math.abs(debit?.amount ?? Number(job.creditsUsed ?? 0));
       const featureKey = debit?.featureKey ?? null;

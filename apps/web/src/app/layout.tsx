@@ -3,6 +3,7 @@ import { Inter } from 'next/font/google';
 import { TRPCProvider } from '@/components/providers/TRPCProvider';
 import { AuthProvider } from '@/lib/auth';
 import { R16Provider } from '@/lib/r16';
+import { ClassWorkBar } from '@/components/academy/ClassWorkBar';
 import './globals.css';
 
 const inter = Inter({ subsets: ['latin'] });
@@ -23,6 +24,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <AuthProvider>
             <R16Provider isR16={isR16}>
               {children}
+              <ClassWorkBar />
             </R16Provider>
           </AuthProvider>
         </TRPCProvider>

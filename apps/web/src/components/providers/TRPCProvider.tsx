@@ -22,6 +22,7 @@ import { QueryClient, QueryCache, MutationCache, QueryClientProvider } from '@ta
 import { httpBatchLink } from '@trpc/client';
 import superjson from 'superjson';
 import { trpc } from '@/lib/trpc';
+import { noteClassRefusal, paymentHeaders } from '@/lib/classWork';
 
 function getBaseUrl() {
   if (typeof window !== 'undefined') return '';
@@ -87,7 +88,8 @@ const SPENDING_MUTATIONS = [
 
 function mutationPath(mutation: { options: { mutationKey?: readonly unknown[] } }): string {
   const key = mutation.options.mutationKey ?? [];
-  return key.map((part) => String(part)).join('.');
+  // tRPC's real key is nested ([['generation', 'create']]); unflattened it joined with a comma and never matched.
+  return key.flat().map((part) => String(part)).join('.');
 }
 
 export function spendsCredits(mutation: { options: { mutationKey?: readonly unknown[] } }): boolean {
@@ -104,7 +106,14 @@ export function TRPCProvider({ children }: { children: React.ReactNode }) {
       new QueryClient({
         queryCache: new QueryCache({ onError: handleUnauthorized }),
         mutationCache: new MutationCache({
-          onError: handleUnauthorized,
+          onError: (error) => {
+            handleUnauthorized(error);
+            noteClassRefusal(error);
+          },
+          // Any action may have spent class credits or changed the roster. Only figures on screen are fetched again.
+          onSettled: () => {
+            void queryClientRef.current?.invalidateQueries({ queryKey: [['classCredits']] });
+          },
           // A charge resolved: refresh the balance so the header cannot show a stale number.
           onSuccess: (_data, _vars, _ctx, mutation) => {
             if (spendsCredits(mutation as never)) {
@@ -127,6 +136,8 @@ export function TRPCProvider({ children }: { children: React.ReactNode }) {
         httpBatchLink({
           url:         `${getBaseUrl()}/api/trpc`,
           transformer: superjson,
+          // Who pays: the class the student is working in, or their own credits if they just chose them (ACAD-1).
+          headers: ({ opList }) => paymentHeaders(opList),
           // On 401, silently refresh the access token and retry once. If the
           // refresh itself fails the session is over: redirect rather than
           // propagating a raw "Not authenticated" to every caller.

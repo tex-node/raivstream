@@ -2,6 +2,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { router, protectedProcedure, type Context } from '../trpc';
 import { FILMMAKING_COURSE_TEMPLATE, FINAL_PROJECT_RUBRIC } from '../lib/academyTemplates';
+import { releaseAllowance } from '../lib/classCredits/pool';
 import { RUSH_CONTROLS_COURSE_TEMPLATE } from '../lib/creative/academy/rushAcademyTemplate';
 
 const membershipRoleSchema = z.enum(['INSTRUCTOR', 'TEACHING_ASSISTANT', 'STUDENT']);
@@ -389,6 +390,7 @@ export const academyRouter = router({
         where: { id: input.membershipId },
         data: { status: 'REMOVED' },
       });
+      await releaseAllowance(ctx.prisma, { classId: input.classId, actorId: ctx.user!.id, studentId: membership.userId });
       await trackAcademy(ctx, 'member_removed', { classId: input.classId, role: membership.role });
       return updated;
     }),

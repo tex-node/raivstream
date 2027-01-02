@@ -43,7 +43,7 @@ export function CreditBalancePill() {
 
   return (
     <span
-      title="Credit balance"
+      title="Your own credits"
       className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums"
       style={{ background: 'rgba(178,90,217,0.12)', color: 'var(--noc-purple)' }}
     >

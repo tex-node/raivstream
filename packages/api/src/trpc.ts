@@ -3,6 +3,7 @@ import superjson from 'superjson';
 import { ZodError } from 'zod';
 import type { PrismaClient } from '@raivstream/database';
 import { enforceRateLimit } from './lib/resilience/rateLimitMiddleware';
+import { withRequestPayer } from './lib/classCredits/payer';
 
 // Generic context shape — concrete context is created per-adapter (see apps/web/src/app/api/trpc)
 export interface Context {
@@ -11,6 +12,10 @@ export interface Context {
   isR16?: boolean;
   /** Client IP, resolved from x-forwarded-for / x-real-ip at the adapter. */
   ip?: string | null;
+  /** The class this person is working in, if any: its pool pays. From the `x-raiv-class` header, and checked before use. */
+  classId?: string | null;
+  /** The one procedure the person chose to pay for with their own credits. From `x-raiv-own-credits`. */
+  ownCreditsFor?: string | null;
   /** Populated by orgModeratorProcedure for org-scoped requests. */
   orgMembership?: { id: string; organizationId: string; userId: string; role: 'ORG_ADMIN' | 'ORG_MODERATOR' };
   user: {
@@ -49,6 +54,10 @@ const t = initTRPC.context<Context>().create({
       cause && typeof cause === 'object' && 'retryAfterMs' in cause && 'bucket' in cause
         ? (cause as unknown as { bucket: string; retryAfterMs: number })
         : null;
+    const classCredits =
+      cause && typeof cause === 'object' && 'classCredits' in cause
+        ? (cause as unknown as { classCredits: { reason: string; classId: string; required: number } }).classCredits
+        : null;
     return {
       ...shape,
       // Strip stack traces and internal messages in production (security: #9 on checklist)
@@ -61,6 +70,7 @@ const t = initTRPC.context<Context>().create({
         stack: IS_PROD ? undefined : shape.data?.stack,
         zodError: error.cause instanceof ZodError ? error.cause.flatten() : null,
         ...(credit ? { credit } : {}),
+        ...(classCredits ? { classCredits } : {}),
         ...(rateLimit ? { rateLimit: { bucket: rateLimit.bucket, retryAfterMs: rateLimit.retryAfterMs } } : {}),
       },
     };
@@ -146,12 +156,29 @@ const rateLimit = t.middleware(async ({ ctx, path, next }) => {
   return next();
 });
 
+// Who pays (ACAD-1). On every signed-in tier, because the answer must be known wherever a charge happens. It costs nothing
+// for a request that charges nothing. Guests have no account to charge, so they never reach it and can never touch a pool.
+const payer = t.middleware(({ ctx, path, getRawInput, next }) => {
+  if (!ctx.user) return next();
+  return withRequestPayer(
+    {
+      prisma: ctx.prisma,
+      userId: ctx.user.id,
+      classId: ctx.classId ?? null,
+      own: ctx.ownCreditsFor === path,
+      isR16: Boolean(ctx.isR16),
+      rawInput: getRawInput,
+    },
+    () => next(),
+  );
+});
+
 // Export reusable router and procedure helpers
 export const router = t.router;
 export const publicProcedure = t.procedure.use(rateLimit);
-export const protectedProcedure = t.procedure.use(isAuthed).use(rateLimit);
-export const creativeProcedure = t.procedure.use(isAuthed).use(isNotR16).use(rateLimit);
-export const r16Procedure = t.procedure.use(isAuthed).use(requireR16).use(rateLimit);
+export const protectedProcedure = t.procedure.use(isAuthed).use(rateLimit).use(payer);
+export const creativeProcedure = t.procedure.use(isAuthed).use(isNotR16).use(rateLimit).use(payer);
+export const r16Procedure = t.procedure.use(isAuthed).use(requireR16).use(rateLimit).use(payer);
 export const adminProcedure = t.procedure.use(isAdmin).use(rateLimit);
 export const moderatorProcedure = t.procedure.use(isAdminOrModerator).use(rateLimit);
 

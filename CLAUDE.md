@@ -46,6 +46,7 @@ packages/api/src/lib/promptModeration.ts — moderatePrompt() — Layer 1: regex
 packages/api/src/lib/contentScanner.ts   — scanAndUpdateVideo() — OpenAI omni-moderation-latest image scan, fire-and-forget
 packages/api/src/lib/r2.ts            — uploadBufferToR2(), mirrorUrlToR2() — server-side R2 uploads for AI generation output
 packages/api/src/lib/analytics.ts     - first-party event tracking for Story Playground funnel and feedback
+packages/api/src/lib/classCredits/     - class credit pool (ACAD-1): pool.ts holds the ledger, limits and close; payer.ts decides class or own credits for every charge. New charges must go through lib/credits.ts. UI in apps/web/src/components/academy/ and lib/classWork.ts
 packages/api/src/lib/academyTemplates.ts - reusable Academy filmmaking course and rubric templates
 packages/api/src/lib/generators/
   index.ts                            — submitGenerationJob(), pollJobStatus(), MODEL_META
