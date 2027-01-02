@@ -9,7 +9,7 @@ import { renderShortCut } from '../shortCutRender';
 
 /**
  * Real FFmpeg, on clips made here. Runs only when TEST_FFMPEG names an FFmpeg program:
- *   TEST_FFMPEG=ffmpeg TEST_FONT=/path/to/font.ttf pnpm --filter @raivstream/api test:integration
+ *   TEST_FFMPEG=ffmpeg TEST_FONT=/path/to/font.ttf pnpm --filter @raivstream/api test shortCutRealRender
  */
 const FFMPEG = process.env.TEST_FFMPEG;
 const run = (args: string[]) => new Promise<string>((resolve, reject) => {
