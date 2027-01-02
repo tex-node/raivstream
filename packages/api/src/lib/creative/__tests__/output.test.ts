@@ -124,12 +124,13 @@ describe('creative output service', () => {
     const service = new OutputService();
     const { version } = await director.direct(prisma as never, { projectId: 'p1', userId: 'u1', instruction: 'Make it more cinematic.' });
     await approval.decide(prisma as never, { projectId: 'p1', versionId: version.id, kind: 'CREATIVE', decision: 'approve' });
-    const { output } = await service.derive(prisma as never, { projectId: 'p1', versionId: version.id, format: 'SQUARE', durationSeconds: 15 });
+    const { output } = await service.derive(prisma as never, { projectId: 'p1', versionId: version.id, format: 'SQUARE' });
 
     const deps = {
       fetch: vi.fn(async () => ({ ok: true, arrayBuffer: async () => Buffer.from('clip') }) as unknown as Response),
       ffmpeg: vi.fn(async (args: string[]) => { await writeFile(args[args.length - 1], Buffer.from('fake-mp4')); }),
       upload: vi.fn(async () => 'r2://output.mp4'),
+      probe: vi.fn(async () => ({ hasAudioStream: false, durationSeconds: 15 })),
     };
     const final = await service.render(prisma as never, { projectId: 'p1', outputId: output.id }, deps as never);
     expect(final.status).toBe('READY');
@@ -156,6 +157,86 @@ describe('creative output service', () => {
     expect(final.status).toBe('FAILED');
     expect(final.errorMessage).toContain('ffmpeg');
     expect(prisma.__produced.length).toBe(2); // originals untouched
+  });
+});
+
+describe('short cuts through the output service', () => {
+  const scene = (n: number) => ({ sceneId: `S${n}`, narration: `Line ${n}.` });
+  /** A project owned by u1 with an approved version. `current` is the plan as it stands now. */
+  function setup(opts: { scenes?: number; current?: unknown; made?: number } = {}) {
+    const scenes = Array.from({ length: opts.scenes ?? 3 }, (_, i) => scene(i + 1));
+    const row: any = {};
+    const version = { id: 'v1', projectId: 'p1', versionNumber: 1, snapshot: { plan: { scenes, totalRuntimeSeconds: 60 } } };
+    const prisma: any = {
+      creativeProject: {
+        findFirst: async ({ where }: any) => (where.id === 'p1' && where.userId === 'u1' ? { id: 'p1' } : null),
+        findUnique: async () => ({ userId: 'u1' }),
+      },
+      user: { findUnique: async () => ({ username: 'ada' }) },
+      creativeVersion: { findFirst: async () => version, findUnique: async () => version },
+      creativeApproval: { findUnique: async () => ({ status: 'APPROVED' }) },
+      creativeProductionPlan: { findUnique: async () => ({ plan: opts.current }) },
+      creativeProducedAsset: {
+        findMany: async () => scenes.slice(0, opts.made ?? scenes.length).map((s) => ({ sceneId: s.sceneId, kind: 'VIDEO', assetUrl: `r2://${s.sceneId}` })),
+      },
+      creativeOutput: {
+        create: async ({ data }: any) => Object.assign(row, { id: 'o1', ...data }),
+        findFirst: async () => row,
+        findUnique: async () => ({ ...row, version: { versionNumber: 1 } }),
+        update: async ({ data }: any) => Object.assign(row, data),
+      },
+    };
+    const fetched: string[] = [];
+    const deps: any = {
+      fetch: async (url: string) => { fetched.push(url); return { ok: true, arrayBuffer: async () => Buffer.from('x') }; },
+      ffmpeg: async (args: string[]) => { await writeFile(args.at(-1)!, 'x'); },
+      probe: async (file: string) => ({ hasAudioStream: true, durationSeconds: /final/.test(file) ? 15 : 4 }),
+      endCardPreflight: async () => ({ drawtext: true, font: true, ok: true }),
+      upload: async () => 'r2://short.mp4',
+    };
+    const service = new OutputService();
+    const derive = (durationSeconds = 15) => service.derive(prisma, { projectId: 'p1', versionId: 'v1', format: 'PORTRAIT', durationSeconds });
+    const render = () => service.render(prisma, { projectId: 'p1', outputId: 'o1' }, deps);
+    return { row, fetched, derive, render };
+  }
+  const current = (over: object) => ({ scoreUrl: 'r2://music', scenes: [1, 2, 3].map((n) => ({ ...scene(n), narrationUrl: `r2://voice${n}`, ...(n === 3 ? over : {}) })) });
+
+  it('uses every scene, the closing voice and the music, and no other voice', async () => {
+    const { fetched, derive, render, row } = setup({ current: current({}) });
+    await derive();
+    expect((await render()).status).toBe('READY');
+    expect(fetched.sort()).toEqual(['r2://S1', 'r2://S2', 'r2://S3', 'r2://music', 'r2://voice3']);
+    expect(row.durationSeconds).toBe(15);
+  });
+
+  it('does not use a voice whose words have changed since this version', async () => {
+    const { fetched, derive, render } = setup({ current: current({ narration: 'Something else.' }) });
+    await derive();
+    await render();
+    expect(fetched).not.toContain('r2://voice3');
+  });
+
+  it('fails rather than leave out a scene that has no video', async () => {
+    const { derive, render } = setup({ made: 2 });
+    await derive();
+    expect(await render()).toMatchObject({ status: 'FAILED', errorMessage: expect.stringContaining('Scene 3') });
+  });
+
+  it('refuses a length with no room for every scene before making anything', async () => {
+    const { derive, row } = setup({ scenes: 12 });
+    await expect(derive()).rejects.toMatchObject({ code: 'SHORT_CUT_TOO_SHORT' });
+    expect(row).toEqual({});
+    await derive(30);
+    expect(row.durationSeconds).toBe(30);
+  });
+
+  it('does not make a finished output again', async () => {
+    const { derive, render, fetched } = setup();
+    await derive();
+    await render();
+    const before = fetched.length;
+    expect((await render()).assetUrl).toBe('r2://short.mp4');
+    expect(fetched).toHaveLength(before);
   });
 });
 

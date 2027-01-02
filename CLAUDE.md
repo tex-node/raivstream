@@ -46,6 +46,7 @@ packages/api/src/lib/promptModeration.ts — moderatePrompt() — Layer 1: regex
 packages/api/src/lib/contentScanner.ts   — scanAndUpdateVideo() — OpenAI omni-moderation-latest image scan, fire-and-forget
 packages/api/src/lib/r2.ts            — uploadBufferToR2(), mirrorUrlToR2() — server-side R2 uploads for AI generation output
 packages/api/src/lib/analytics.ts     - first-party event tracking for Story Playground funnel and feedback
+packages/api/src/lib/creative/output/shortCut.ts - 15/30/60-second cuts: a moment from every scene plus the closing message; pure rules shared with OutputPanel, rendered by shortCutRender.ts
 packages/api/src/lib/academyTemplates.ts - reusable Academy filmmaking course and rubric templates
 packages/api/src/lib/generators/
   index.ts                            — submitGenerationJob(), pollJobStatus(), MODEL_META

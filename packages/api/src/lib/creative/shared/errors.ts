@@ -14,6 +14,8 @@ export type CreativeErrorCode =
   | 'COMMERCIAL_GRAPHIC_BLOCKED'
   // The sender cannot enqueue a run it could not record (2026-11-17): a typed refusal, not a silent in-process fallback.
   | 'RUN_CREATE_FAILED'
+  // The chosen short cut has no room for a moment from every scene.
+  | 'SHORT_CUT_TOO_SHORT'
   | 'CREATIVE_DISABLED'
   | 'PROJECT_NOT_FOUND'
   | 'INTENT_EMPTY'

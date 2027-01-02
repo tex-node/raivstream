@@ -18,6 +18,8 @@ import { ASSEMBLY_STALE_MS } from '../jobs/productionWorker';
 import type { CreativeProductionPlanState } from '../production/plan';
 import { deriveOutput, type OutputDerivation, type OutputFormat } from './derivation';
 import { renderOutputDerivative, type OutputRenderDeps, type RenderScene } from './render';
+import { shortCutProblem } from './shortCut';
+import { renderShortCut } from './shortCutRender';
 import { renderChapteredDerivative, shouldChapterScenes } from './chapteredRender';
 import { groupIntoChapters } from '../production/longFilm';
 
@@ -49,6 +51,8 @@ export class OutputService {
     const snapshot = version.snapshot as unknown as { plan?: CreativeProductionPlanState };
     // Provenance validation: a version without a plan cannot be derived from.
     if (!snapshot.plan) throw new CreativeError('PLAN_NOT_APPROVED', 'This version has no plan to derive from.');
+    const problem = input.durationSeconds ? shortCutProblem(snapshot.plan.scenes.length, input.durationSeconds) : null;
+    if (problem) throw new CreativeError('SHORT_CUT_TOO_SHORT', problem);
     const totalRuntime = snapshot.plan.totalRuntimeSeconds ?? 30;
     const derivation = deriveOutput(input.format, input.durationSeconds ?? null, totalRuntime);
 
@@ -73,6 +77,8 @@ export class OutputService {
   ): Promise<OutputState> {
     const row = await prisma.creativeOutput.findFirst({ where: { id: input.outputId, projectId: input.projectId } });
     if (!row) throw new CreativeError('PROJECT_NOT_FOUND', 'Output not found.');
+    // Once finished, `durationSeconds` is the measured length, not the length asked for, so a finished output is final.
+    if (row.status === 'READY' && row.assetUrl) return this.serialize(prisma, row.id);
     // Provenance validation: an output may only render while its source version
     // is still approved (a material Direct invalidates it).
     if (!(await approvalService.isApproved(prisma, { projectId: input.projectId, versionId: row.versionId, kind: 'CREATIVE' }))) {
@@ -96,16 +102,20 @@ export class OutputService {
         if (asset.kind === 'IMAGE' && asset.assetUrl) entry.stillUrl = asset.assetUrl;
         byScene.set(asset.sceneId, entry);
       }
-      const scenes: RenderScene[] = (plan?.scenes ?? [])
-        .map((scene) => ({ sceneId: scene.sceneId, ...(byScene.get(scene.sceneId) ?? {}) }))
-        .filter((scene) => scene.videoUrl || scene.stillUrl);
+      const allScenes: RenderScene[] = (plan?.scenes ?? [])
+        .map((scene) => ({ sceneId: scene.sceneId, ...(byScene.get(scene.sceneId) ?? {}) }));
+      const scenes = allScenes.filter((scene) => scene.videoUrl || scene.stillUrl);
 
       const derivation = deriveOutput(row.format as OutputFormat, row.durationSeconds, plan?.totalRuntimeSeconds ?? 30);
       const creatorHandle = await this.ownerHandle(prisma, input.projectId);
-      const rendered = await renderOutputDerivative(
-        { scenes, derivation, r2Prefix: `creative/${input.projectId}/outputs/${row.id}`, creatorHandle },
-        deps,
-      );
+      const r2Prefix = `creative/${input.projectId}/outputs/${row.id}`;
+      const rendered = row.durationSeconds
+        ? await renderShortCut(
+          // Every scene goes in, including one with no media: a short cut that quietly skips a scene breaks its promise.
+          { ...(await this.withSound(prisma, input.projectId, plan, allScenes)), seconds: row.durationSeconds, derivation, r2Prefix, creatorHandle },
+          deps,
+        )
+        : await renderOutputDerivative({ scenes, derivation, r2Prefix, creatorHandle }, deps);
       await prisma.creativeOutput.update({
         where: { id: row.id },
         data: {
@@ -333,6 +343,27 @@ export class OutputService {
 
     const outputId = row.id;
     return { assembled: true, blocked: false, blockedScenes: [], outputId };
+  }
+
+  /**
+   * The closing line and the music. Both are often made after the version was saved, so the current plan is read too. A
+   * voice is used only if its words still match the version being cut.
+   */
+  private async withSound(
+    prisma: PrismaClient,
+    projectId: string,
+    plan: CreativeProductionPlanState | undefined,
+    scenes: RenderScene[],
+  ): Promise<{ scenes: RenderScene[]; musicUrl: string | null }> {
+    const row = await prisma.creativeProductionPlan.findUnique({ where: { projectId }, select: { plan: true } });
+    const current = row?.plan as unknown as CreativeProductionPlanState | undefined;
+    const closing = plan?.scenes.at(-1);
+    const voiced = current?.scenes?.find((scene) => scene.sceneId === closing?.sceneId && scene.narration === closing?.narration);
+    const audioUrl = closing?.narrationUrl ?? voiced?.narrationUrl ?? null;
+    return {
+      scenes: scenes.map((scene, index) => (index === scenes.length - 1 ? { ...scene, audioUrl } : scene)),
+      musicUrl: plan?.scoreUrl ?? current?.scoreUrl ?? null,
+    };
   }
 
   /** The project owner's public handle for end-card attribution (fail-soft). */
