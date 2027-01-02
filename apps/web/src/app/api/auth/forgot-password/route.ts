@@ -1,12 +1,27 @@
 import { NextResponse } from 'next/server';
-import { Resend } from 'resend';
 import { prisma } from '@raivstream/database';
 import { requestPasswordReset } from '@raivstream/api/src/lib/authService';
+import { rateLimitRoute } from '@/lib/rateLimit';
+import { emailMode, sendPasswordResetEmail } from '@/lib/passwordResetEmail';
 
-const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
+/**
+ * Only a registered address triggers a send, so a failure shown to that person alone would
+ * reveal who has an account. After a failed send everybody gets the same answer for a while.
+ */
+const FAILURE_WINDOW_MS = 10 * 60 * 1000;
+let sendingFailedAt = 0;
+
+const unavailable = () => NextResponse.json(
+  { error: 'We could not send the email right now. Please try again in a few minutes.' },
+  { status: 503 },
+);
 
 export async function POST(req: Request) {
   try {
+    // 5 requests per 15 minutes per connection
+    const limited = await rateLimitRoute(req, 'authPasswordReset');
+    if (limited) return limited;
+
     const body = await req.json() as { email?: string };
     const email = (body.email ?? '').trim().toLowerCase();
 
@@ -14,33 +29,32 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'A valid email is required' }, { status: 400 });
     }
 
+    // And per address, so one inbox cannot be filled from many connections. Counted before
+    // the account lookup, so an unknown address is limited in the same way.
+    const addressLimited = await rateLimitRoute(req, 'authPasswordReset', email);
+    if (addressLimited) return addressLimited;
+
+    // Checked before the account lookup, so the answer is the same for every address.
+    if (emailMode() === 'disabled') {
+      console.error('[auth] Password reset email is not set up: RESEND_API_KEY is missing');
+      return unavailable();
+    }
+
     const result = await requestPasswordReset(prisma, email);
 
     if (result) {
       const appUrl   = process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';
       const resetUrl = `${appUrl}/reset-password?token=${result.rawToken}`;
-
-      if (resend) {
-        await resend.emails.send({
-          from: 'Raivstream <onboarding@resend.dev>',
-          to: email,
-          subject: 'Reset your Raivstream password',
-          html: `
-            <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;background:#0a1628;color:#e2e8f0;border-radius:12px">
-              <h2 style="margin:0 0 16px;font-size:22px;color:#fff">Reset your password</h2>
-              <p style="margin:0 0 24px;color:#94a3b8">We received a request to reset your Raivstream password. Click the button below to choose a new one.</p>
-              <a href="${resetUrl}" style="background:#7c3aed;color:#fff;padding:12px 28px;border-radius:8px;text-decoration:none;display:inline-block;font-weight:600">Reset password</a>
-              <p style="margin:24px 0 0;color:#64748b;font-size:13px">This link expires in 1 hour. If you didn't request this, you can safely ignore this email.</p>
-            </div>
-          `,
-        });
-      } else {
-        // Fallback for local dev when RESEND_API_KEY is not set
-        console.info(`[auth] Password reset URL for ${email}: ${resetUrl}`);
+      if (!await sendPasswordResetEmail(email, resetUrl)) {
+        sendingFailedAt = Date.now();
+        return unavailable();
       }
+      sendingFailedAt = 0;
+    } else if (Date.now() - sendingFailedAt < FAILURE_WINDOW_MS) {
+      return unavailable();
     }
 
-    // Always return 200 regardless of whether the email exists — prevents enumeration
+    // The same answer whether or not the address has an account
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error('[auth/forgot-password]', err);

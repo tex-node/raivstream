@@ -32,7 +32,9 @@ export type BucketName =
   | 'authLogin'
   | 'authRegister'
   | 'authRefresh'
-  | 'authGoogleLogin';
+  | 'authGoogleLogin'
+  | 'authPasswordReset'
+  | 'authPasswordSet';
 
 export interface BucketConfig {
   windowMs: number;
@@ -52,6 +54,10 @@ export const BUCKETS: Record<BucketName, BucketConfig> = {
   authRegister:    { windowMs: 900_000, max: 3 },
   authRefresh:     { windowMs: 900_000, max: 30 },
   authGoogleLogin: { windowMs: 900_000, max: 10 },
+  // Counted per connection and again per email address (see forgot-password).
+  authPasswordReset: { windowMs: 900_000, max: 5 },
+  // Choosing the new password; separate, so asking for links does not use it up.
+  authPasswordSet: { windowMs: 900_000, max: 10 },
 };
 
 export interface RateLimitResult {

@@ -17,6 +17,7 @@ vi.mock('@raivstream/api/src/lib/resilience/rateLimit', () => ({
     authRegister: { windowMs: 900_000, max: 3 },
     authRefresh: { windowMs: 900_000, max: 30 },
     authGoogleLogin: { windowMs: 900_000, max: 10 },
+    authPasswordReset: { windowMs: 900_000, max: 5 },
   },
 }));
 
@@ -52,6 +53,19 @@ describe('rateLimitRoute', () => {
     expect(response!.status).toBe(429);
     expect(response!.headers.get('Retry-After')).toBe('42');
     expect(response!.headers.get('X-RateLimit-Limit')).toBe('5');
+  });
+
+  it('counts per email address when given one, without storing or logging the address', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    checkLimitMock.mockResolvedValue({ allowed: false, remaining: 0, retryAfterMs: 1_000, bucket: 'authPasswordReset' });
+
+    const response = await rateLimitRoute(request(), 'authPasswordReset', 'ada@example.com');
+
+    expect(response!.status).toBe(429);
+    expect(checkLimitMock).toHaveBeenCalledWith(expect.stringMatching(/^email:[0-9a-f]{64}$/), 'authPasswordReset');
+    expect(String(warn.mock.calls[0])).toContain('key=email ');
+    expect(String(warn.mock.calls[0])).not.toMatch(/ada@|[0-9a-f]{64}/);
+    warn.mockRestore();
   });
 
   it('15. has no in-memory fallback left in the module', () => {

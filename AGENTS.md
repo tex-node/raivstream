@@ -488,7 +488,7 @@ npx eas-cli update --branch production --platform ios --message "..."
 - **R16 kids subdomain**: r16.raivstream.com — kids-safe feed (isKidsSafe=true + APPROVED only), simplified navbar, blocked adult routes
 
 **Still to build / verify:**
-- Add email service (Resend/SendGrid) for password reset emails — currently logs URL to server console
+- Password reset emails: verify `raivstream.com` in Resend, set `RESEND_API_KEY` (optional `EMAIL_FROM`) on the VPS, then test one real delivery
 - Add `KLING_ACCESS_KEY` + `KLING_SECRET_KEY` to VPS `.env` — Kling I2V + R2V show as "live" in UI but return "not configured" error without keys
 - Add `RUNPOD_HUNYUAN_ENDPOINT_ID` + `RUNPOD_COGVIDEOX_ENDPOINT_ID` to VPS `.env` to activate those models in UI
 - HLS video transcoding worker integration
